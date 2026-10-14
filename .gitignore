@@ -1,0 +1,32 @@
+# dependencies
+node_modules/
+.venv/
+__pycache__/
+
+# build output
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# ROS 2 / colcon
+sim/ros2_ws/build/
+sim/ros2_ws/install/
+sim/ros2_ws/log/
+
+# experiment outputs (keep the folder, not raw runs)
+experiments/results/*
+!experiments/results/.gitkeep
+
+# env and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
