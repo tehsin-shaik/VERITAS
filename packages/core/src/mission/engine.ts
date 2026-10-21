@@ -1,4 +1,5 @@
 import type {
+  AttackSpec,
   DroneSpec,
   EventKind,
   JsonValue,
@@ -7,6 +8,7 @@ import type {
   Role,
   Scenario,
   Severity,
+  SwarmConfig,
   TelemetryFrame,
   Vec3,
 } from "@edr/protocol";
@@ -25,6 +27,8 @@ import { SimClock } from "./clock.js";
 import { rankDrones, type DispatchRank } from "./dispatch.js";
 import { batteryDrainPct, flyToward, type Body } from "./kinematics.js";
 import { Rng } from "./rng.js";
+import { HeartbeatVerifier, signHeartbeat } from "../swarm/heartbeat.js";
+import { QuorumLedger, claimError, type QuorumDecision } from "../swarm/quorum.js";
 import { decayedValue, rampValue } from "./sensors.js";
 import { MissionMachine } from "./state-machine.js";
 import { TelemetrySynth } from "./telemetry.js";
@@ -70,6 +74,9 @@ export interface SecuritySummary {
   maxNavErrorM: number;
   commandsRejected: number;
   telemetryRejected: number;
+  heartbeatsRejected: number;
+  accusationsRejected: number;
+  swarmQuarantines: number;
 }
 
 export interface MissionResult {
@@ -101,6 +108,7 @@ const ARRIVAL_TOLERANCE_M = 2;
 const STABLE_SPEED_MPS = 0.5;
 /** Weight of each new position fix in the controller's estimate. */
 const NAV_CORRECTION_GAIN = 0.05;
+const SWARM_ATTACK_KINDS = new Set<string>(["ROGUE_PEER", "PEER_POSITION_LIE", "FALSE_ACCUSER"]);
 const FLYING_STATES: MissionState[] = [
   "EN_ROUTE",
   "CYBER_ALERT",
@@ -137,6 +145,9 @@ export class MissionEngine {
     maxNavErrorM: 0,
     commandsRejected: 0,
     telemetryRejected: 0,
+    heartbeatsRejected: 0,
+    accusationsRejected: 0,
+    swarmQuarantines: 0,
   };
   readonly audit = new AuditLog();
   readonly keyring = new KeyRing();
@@ -150,6 +161,15 @@ export class MissionEngine {
   private approvedAtS: number | null = null;
   private readonly firedAttacks = new Set<number>();
   private actuationBlockedLogged = false;
+  private readonly swarm: SwarmConfig | null;
+  readonly quorum: QuorumLedger | null;
+  private readonly peerVerifiers = new Map<string, HeartbeatVerifier>();
+  private readonly rangingRng: Rng;
+  private readonly heartbeatSeq = new Map<string, number>();
+  private readonly objections = new Set<string>();
+  private readonly rejectedSenders = new Set<string>();
+  private nextHeartbeatT = 0;
+  private rogueKeys: KeyPair | undefined;
 
   constructor(
     readonly scenario: Scenario,
@@ -200,6 +220,15 @@ export class MissionEngine {
       });
     }
     for (const s of scenario.sensors) this.sensorValues[s.id] = s.baseline;
+    this.swarm = scenario.swarm ?? null;
+    this.rangingRng = this.rng.fork("ranging");
+    this.quorum = this.swarm
+      ? new QuorumLedger({ k: this.swarm.quorumK, windowS: this.swarm.voteWindowS })
+      : null;
+    for (const spec of scenario.drones) {
+      if (this.swarm)
+        this.peerVerifiers.set(spec.id, new HeartbeatVerifier(this.keyring, this.swarm.maxAgeS));
+    }
     this.emit("SYSTEM", "INFO", "SCENARIO_START", scenario.title, {
       scenarioId: scenario.id,
       seed: scenario.seed,
@@ -262,6 +291,7 @@ export class MissionEngine {
     this.clock.advance();
     this.updateSensors();
     this.updateDrones();
+    this.exchangeHeartbeats();
     this.injectCommandAttacks();
     this.advanceMission();
   }
@@ -644,19 +674,192 @@ export class MissionEngine {
     }
   }
 
-  protected quarantine(drone: DroneState): void {
+  protected quarantine(drone: DroneState, reason = `trust ${Math.round(drone.trust)}`): void {
     drone.status = "QUARANTINED";
-    this.emit(
-      "SECURITY",
-      "CRIT",
-      "DRONE_QUARANTINED",
-      `${drone.spec.id} quarantined: trust ${Math.round(drone.trust)}`,
-      { droneId: drone.spec.id },
-    );
+    this.emit("SECURITY", "CRIT", "DRONE_QUARANTINED", `${drone.spec.id} quarantined: ${reason}`, {
+      droneId: drone.spec.id,
+    });
     if (drone.spec.id === this.assignedId && this.machine.can("QUARANTINED")) {
       this.assignedId = null;
       this.enter("QUARANTINED", `${drone.spec.id} no longer trusted`);
     }
+  }
+
+  /** Position a drone puts in its heartbeat; an honest drone reports its navigation estimate. */
+  protected heartbeatClaim(drone: DroneState): Vec3 {
+    for (const a of this.activeAttacks()) {
+      if (a.kind === "PEER_POSITION_LIE" && a.droneId === drone.spec.id)
+        return add(drone.nav, a.offset);
+    }
+    return drone.nav;
+  }
+
+  private activeAttacks(): AttackSpec[] {
+    const d = this.dispatchedAtS;
+    if (d === null) return [];
+    return this.scenario.attacks.filter(
+      (a) => "afterDispatchS" in a && this.t >= d + a.afterDispatchS - 1e-9,
+    );
+  }
+
+  /** A rogue transmitter without any enrolled key broadcasts heartbeats under a fleet identity. */
+  private injectRoguePeers(peers: DroneState[]): void {
+    for (const a of this.activeAttacks()) {
+      if (a.kind !== "ROGUE_PEER") continue;
+      this.rogueKeys ??= keyPairFromSeed(this.rng.fork("rogue-peer").hex(32));
+      const hb = {
+        droneId: a.claimsId,
+        seq: (this.heartbeatSeq.get(a.claimsId) ?? 0) + 1,
+        t: round(this.t, 3),
+        pos: a.pos,
+      };
+      const forged = signHeartbeat(hb, `key-${a.claimsId}`, this.rogueKeys.privateKey);
+      for (const observer of peers) {
+        const verdict = this.peerVerifiers.get(observer.spec.id)!.verify(forged, this.t);
+        if (verdict.ok) continue;
+        this.security.heartbeatsRejected += 1;
+        const key = `rogue:${a.claimsId}`;
+        if (this.rejectedSenders.has(key)) continue;
+        this.rejectedSenders.add(key);
+        this.security.firstDetectionS ??= round(this.t, 3);
+        this.emit(
+          "SECURITY",
+          "CRIT",
+          "HEARTBEAT_REJECTED",
+          `${observer.spec.id} rejected a heartbeat claiming ${a.claimsId}: ${verdict.reason}`,
+          { observerId: observer.spec.id, droneId: a.claimsId },
+        );
+      }
+    }
+  }
+
+  /**
+   * Position error an observer tells the swarm about a peer; an honest drone reports what it
+   * measured, a false accuser claims a gap well past the tolerance.
+   */
+  protected peerReport(observer: DroneState, _sender: DroneState, measuredErrorM: number): number {
+    const lying = this.activeAttacks().some(
+      (a) => a.kind === "FALSE_ACCUSER" && a.droneId === observer.spec.id,
+    );
+    return lying ? Math.max(measuredErrorM, 4 * (this.swarm?.toleranceM ?? 0)) : measuredErrorM;
+  }
+
+  /** Signed peer heartbeats, each checked against measured range and direction, feeding the k-of-n vote. */
+  private exchangeHeartbeats(): void {
+    const cfg = this.swarm;
+    const quorum = this.quorum;
+    if (!cfg || !quorum || !this.defenses || this.t < this.nextHeartbeatT - 1e-9) return;
+    this.nextHeartbeatT += cfg.heartbeatS;
+    if (this.activeAttacks().some((a) => SWARM_ATTACK_KINDS.has(a.kind)))
+      this.security.attackStartS ??= round(this.t, 3);
+    const peers = [...this.drones.values()].filter((d) => d.status !== "QUARANTINED");
+    const trusted = new Set(peers.map((d) => d.spec.id).filter((id) => !quorum.isDiscredited(id)));
+    for (const sender of peers) {
+      const id = sender.spec.id;
+      const seq = (this.heartbeatSeq.get(id) ?? -1) + 1;
+      this.heartbeatSeq.set(id, seq);
+      const hb = { droneId: id, seq, t: round(this.t, 3), pos: this.heartbeatClaim(sender) };
+      const signed = signHeartbeat(hb, `key-${id}`, this.droneKeys.get(id)!.privateKey);
+      for (const observer of peers) {
+        if (observer === sender || observer.status === "QUARANTINED") continue;
+        this.checkPeer(observer, sender, signed, cfg, quorum, trusted);
+      }
+    }
+    this.injectRoguePeers(peers);
+    for (const d of quorum.settle(this.t, trusted)) this.onQuorum(d, cfg, trusted);
+  }
+
+  private checkPeer(
+    observer: DroneState,
+    sender: DroneState,
+    signed: unknown,
+    cfg: SwarmConfig,
+    quorum: QuorumLedger,
+    trusted: ReadonlySet<string>,
+  ): void {
+    const oid = observer.spec.id;
+    const sid = sender.spec.id;
+    const verdict = this.peerVerifiers.get(oid)!.verify(signed, this.t);
+    if (!verdict.ok) {
+      this.security.heartbeatsRejected += 1;
+      if (!this.rejectedSenders.has(sid)) {
+        this.rejectedSenders.add(sid);
+        this.security.firstDetectionS ??= round(this.t, 3);
+        this.emit(
+          "SECURITY",
+          "CRIT",
+          "HEARTBEAT_REJECTED",
+          `${oid} rejected a heartbeat claiming ${sid}: ${verdict.reason}`,
+          { observerId: oid, droneId: sid },
+        );
+      }
+      return;
+    }
+    const rel = sub(sender.body.pos, observer.body.pos);
+    const bearingSigma = (cfg.bearingNoiseDeg * Math.PI) / 180;
+    const measured = {
+      rangeM: dist(observer.body.pos, sender.body.pos) + this.rangingRng.normal(0, cfg.rangeNoiseM),
+      azimuthRad: Math.atan2(rel.y, rel.x) + this.rangingRng.normal(0, bearingSigma),
+      elevationRad:
+        Math.atan2(rel.z, Math.hypot(rel.x, rel.y)) + this.rangingRng.normal(0, bearingSigma),
+    };
+    const errorM = this.peerReport(
+      observer,
+      sender,
+      claimError(observer.nav, verdict.hb.pos, measured),
+    );
+    const consistent = errorM <= cfg.toleranceM;
+    const pair = `${oid}>${sid}`;
+    if (!consistent && trusted.has(oid) && !this.objections.has(pair)) {
+      this.objections.add(pair);
+      this.security.firstDetectionS ??= round(this.t, 3);
+      this.emit(
+        "SECURITY",
+        "WARN",
+        "PEER_OBJECTION",
+        `${oid}: ${sid} claims a position ${Math.round(errorM)} m from where it is measured`,
+        { observerId: oid, droneId: sid, errorM: round(errorM, 1) },
+      );
+    }
+    quorum.observe(oid, sid, consistent, this.t);
+  }
+
+  private onQuorum(d: QuorumDecision, cfg: SwarmConfig, trusted: ReadonlySet<string>): void {
+    if (d.kind === "ACCUSATION_REJECTED") {
+      this.security.accusationsRejected += 1;
+      this.security.firstDetectionS ??= round(this.t, 3);
+      const accuser = this.drones.get(d.accuserId);
+      const quarantine = d.discredited && accuser !== undefined && accuser.status !== "QUARANTINED";
+      const outcome = d.discredited
+        ? `${d.accuserId} is discredited: its votes no longer count${quarantine ? " and it is quarantined" : ""}`
+        : "not acted on";
+      this.emit(
+        "SECURITY",
+        "WARN",
+        "ACCUSATION_REJECTED",
+        `${d.accuserId}'s objection to ${d.suspectId} is contradicted by ${d.vouchers.join(", ")}; ${outcome}`,
+        {
+          droneId: d.accuserId,
+          suspectId: d.suspectId,
+          vouchers: d.vouchers,
+          discredited: d.discredited,
+          quarantined: quarantine,
+        },
+      );
+      if (quarantine) this.quarantine(accuser, "discredited by peer vote");
+      return;
+    }
+    const suspect = this.drones.get(d.suspectId);
+    if (!suspect || suspect.status === "QUARANTINED") return;
+    this.security.swarmQuarantines += 1;
+    this.emit(
+      "SECURITY",
+      "CRIT",
+      "SWARM_QUORUM",
+      `${d.accusers.length} of ${[...trusted].filter((id) => id !== d.suspectId).length} peers (${d.accusers.join(", ")}) voted to quarantine ${d.suspectId}`,
+      { droneId: d.suspectId, accusers: d.accusers, vouchers: d.vouchers, k: cfg.quorumK },
+    );
+    this.quarantine(suspect, `peer vote ${d.accusers.length} against, ${d.vouchers.length} for`);
   }
 
   private updateSensors(): void {
@@ -778,6 +981,7 @@ export class MissionEngine {
       waterL: d.waterL,
       trust: d.trust,
       available: d.status === "READY",
+      discredited: this.quorum?.isDiscredited(d.spec.id) ?? false,
     }));
   }
 

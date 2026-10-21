@@ -1,0 +1,6 @@
+# The responder's own (valid) key signs heartbeats that place it 300 m from where its peers measure it.
+attacks:
+  - kind: PEER_POSITION_LIE
+    droneId: ER-02
+    afterDispatchS: 5
+    offset: { x: 300, y: 0, z: 0 }

@@ -14,6 +14,8 @@ export interface DispatchCandidate {
   waterL: number;
   trust: number;
   available: boolean;
+  /** Lost peer votes as a lone accuser against several drones; kept off new tasks. */
+  discredited?: boolean;
 }
 
 export interface DispatchRank {
@@ -39,6 +41,7 @@ export function rankDrones(candidates: DispatchCandidate[], incident: Incident):
     );
     if (missing.length > 0) fail(`missing ${missing.join(", ")}`);
     if (!c.available) fail("not available");
+    if (c.discredited) fail("discredited by peer vote");
     if (c.spec.attestation !== "VALID") fail("firmware attestation stale");
     if (c.trust < DISPATCH_GATES.minTrust)
       fail(`trust ${Math.round(c.trust)} below ${DISPATCH_GATES.minTrust}`);

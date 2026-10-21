@@ -4,7 +4,8 @@ import { parseArgs } from "node:util";
 import { loadAttackFile, withAttacks } from "../attacks/loader.js";
 import { auditToCsv, auditToJson, verifyAuditChain } from "../audit/audit.js";
 import { MissionEngine } from "../mission/engine.js";
-import { loadScenarioFile, parseScenario } from "../mission/scenario-loader.js";
+import { ScenarioError, loadScenarioFile, parseScenario } from "../mission/scenario-loader.js";
+import type { Scenario } from "@edr/protocol";
 
 const USAGE = `Usage: pnpm sim <scenario.yaml> [--attack <file.yaml>]... [--seed N] [--no-defenses] [--out DIR] [--quiet]`;
 
@@ -26,8 +27,15 @@ if (values.help || !scenarioFile) {
   process.exit(scenarioFile ? 0 : 1);
 }
 
-let scenario = loadScenarioFile(scenarioFile);
-for (const file of values.attack) scenario = withAttacks(scenario, loadAttackFile(file));
+let scenario: Scenario;
+try {
+  scenario = loadScenarioFile(scenarioFile);
+  for (const file of values.attack) scenario = withAttacks(scenario, loadAttackFile(file));
+} catch (err) {
+  if (!(err instanceof ScenarioError)) throw err;
+  console.error(err.message);
+  process.exit(1);
+}
 if (values.seed !== undefined) scenario = parseScenario({ ...scenario, seed: Number(values.seed) });
 
 const engine = new MissionEngine(scenario, { defenses: !values["no-defenses"] });

@@ -1,0 +1,5 @@
+# A compromised overwatch drone objects to every peer to get an honest drone quarantined.
+attacks:
+  - kind: FALSE_ACCUSER
+    droneId: ER-01
+    afterDispatchS: 3

@@ -151,6 +151,9 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.maxPolarAngle = Math.PI / 2.1;
+    // Past this the haze swallows the site and HQ glow turns the view white.
+    controls.minDistance = 25;
+    controls.maxDistance = 650;
     controls.addEventListener("start", () => {
       if (latest.current.mode === "AUTO") modeRef.current("ORBIT");
     });
@@ -256,6 +259,8 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
 
     const desired = new THREE.Vector3();
     const focus = new THREE.Vector3();
+    const siteMin = new THREE.Vector3(-800, 0, -800);
+    const siteMax = new THREE.Vector3(800, 200, 800);
     let raf = 0;
     const clock = new THREE.Clock();
     const frame = () => {
@@ -310,6 +315,20 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
             const tag = label("lbl-drone");
             tag.position.set(0, 3, 0);
             mesh.group.add(tag);
+            const ring = new THREE.Mesh(
+              new THREE.RingGeometry(2.2, 2.8, 40),
+              new THREE.MeshBasicMaterial({
+                color: "#f87171",
+                transparent: true,
+                opacity: 0.85,
+                side: THREE.DoubleSide,
+                depthWrite: false,
+              }),
+            );
+            ring.name = "quarantine-ring";
+            ring.rotation.x = -Math.PI / 2;
+            ring.visible = false;
+            mesh.group.add(ring);
             m = { mesh, tag };
             drones.set(d.id, m);
             dynamic.add(mesh.group);
@@ -324,6 +343,11 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
                   ? "#64748b"
                   : "#5eead4";
           m.mesh.setColor(color);
+          const ring = m.mesh.group.getObjectByName("quarantine-ring");
+          if (ring) {
+            ring.visible = d.status === "QUARANTINED";
+            ring.scale.setScalar(1 + 0.15 * Math.sin(time * 4));
+          }
           m.mesh.spin(d.airborne ? time * 40 : 0);
           setText(m.tag, `${d.id} · ${droneActivity(d, s)}`);
           m.tag.element.dataset.tone =
@@ -419,6 +443,7 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
           controls.target.lerp(inc, 0.1);
         }
       }
+      controls.target.clamp(siteMin, siteMax);
       controls.update();
       const high = latest.current.quality === "HIGH";
       if (high !== wasHigh) {

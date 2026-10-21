@@ -5,3 +5,4 @@ export * from "./trust/index.js";
 export * from "./audit/index.js";
 export * from "./commands/index.js";
 export * from "./policy/index.js";
+export * from "./swarm/index.js";

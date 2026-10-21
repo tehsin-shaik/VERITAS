@@ -77,7 +77,12 @@ export interface MissionSnapshot {
     maxNavErrorM: number;
     commandsRejected: number;
     telemetryRejected: number;
+    heartbeatsRejected: number;
+    accusationsRejected: number;
+    swarmQuarantines: number;
   };
+  /** Peer heartbeats and k-of-n quarantine are on for this run. */
+  swarm: boolean;
   waterUsedL: number;
   auditHead: string;
 }

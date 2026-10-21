@@ -34,6 +34,10 @@ RECOMMENDATION event -> gateway builds mission facts -> model (deadline) -> zod 
 
 Closed incidents, their full audit chains and generated reports are written to SQLite (`node:sqlite`, no native build step). The live mission stays in memory. Exports read from the database, so a gateway restart keeps the history and the exported chain still ends at the stored audit head.
 
+## Swarm trust
+
+`packages/core/src/swarm` holds the heartbeat signer and verifier and the quorum ledger. The mission engine runs one heartbeat round per `heartbeatS`: each drone signs its claimed position, each peer verifies the heartbeat and compares the claim with its own measured range, azimuth and elevation, and the ledger settles the round. Drones the ledger discredits are quarantined, which also keeps them out of dispatch and reassignment. Quarantine decisions go through the engine's existing quarantine and reassignment path and are written to the audit chain; the command centre only displays them.
+
 ## Decisions
 
 See `docs/decisions/` (one file per decision).

@@ -15,7 +15,13 @@ export function loadAttackFile(path: string): AttackSpec[] {
   return result.data.attacks;
 }
 
-/** Same scenario with extra attacks, re-validated so unknown targets are still rejected. */
+const SWARM_ATTACKS = new Set(["ROGUE_PEER", "PEER_POSITION_LIE", "FALSE_ACCUSER"]);
+
+/**
+ * Same scenario with extra attacks, re-validated so unknown targets are still rejected.
+ * Swarm attacks switch on peer checks with default settings if the scenario has none.
+ */
 export function withAttacks(scenario: Scenario, attacks: AttackSpec[]): Scenario {
-  return parseScenario({ ...scenario, attacks: [...scenario.attacks, ...attacks] });
+  const swarm = scenario.swarm ?? (attacks.some((a) => SWARM_ATTACKS.has(a.kind)) ? {} : undefined);
+  return parseScenario({ ...scenario, swarm, attacks: [...scenario.attacks, ...attacks] });
 }

@@ -1,0 +1,6 @@
+# A transmitter with no enrolled key broadcasts heartbeats as ER-02 from a false position.
+attacks:
+  - kind: ROGUE_PEER
+    claimsId: ER-02
+    afterDispatchS: 5
+    pos: { x: -150, y: 220, z: 25 }

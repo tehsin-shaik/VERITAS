@@ -1169,3 +1169,26 @@ button.link:hover {
 .chart.crit .bar-fill {
   fill: #8b2f3a;
 }
+
+.swarm {
+  display: grid;
+  gap: 8px;
+}
+
+.votes {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.votes th,
+.votes td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--line, #1f2937);
+}
+
+.votes th {
+  color: var(--muted, #94a3b8);
+  font-weight: 500;
+}

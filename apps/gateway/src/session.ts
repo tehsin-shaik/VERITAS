@@ -168,7 +168,11 @@ export class MissionSession {
         maxNavErrorM: r.security.maxNavErrorM,
         commandsRejected: r.security.commandsRejected,
         telemetryRejected: r.security.telemetryRejected,
+        heartbeatsRejected: r.security.heartbeatsRejected,
+        accusationsRejected: r.security.accusationsRejected,
+        swarmQuarantines: r.security.swarmQuarantines,
       },
+      swarm: e.scenario.swarm !== undefined,
       waterUsedL: r.waterUsedL,
       auditHead: r.auditHead,
     };

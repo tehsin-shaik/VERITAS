@@ -106,10 +106,16 @@ export function FleetPage(props: { store: MissionStore; operator: OperatorView |
                   <span>{Math.round(d.batteryPct)}%</span>
                 </td>
                 <td>{d.tankL ? `${d.waterL} / ${d.tankL} L` : "—"}</td>
-                <td className="cell-meter">
-                  <Meter value={d.trust} tone={trustTone(d.trust)} marks={[70, 80]} />
-                  <span>{Math.round(d.trust)}</span>
-                </td>
+                {d.status === "QUARANTINED" ? (
+                  <td>
+                    <Badge tone="crit">Quarantined</Badge>
+                  </td>
+                ) : (
+                  <td className="cell-meter">
+                    <Meter value={d.trust} tone={trustTone(d.trust)} marks={[70, 80]} />
+                    <span>{Math.round(d.trust)}</span>
+                  </td>
+                )}
                 <td>{navSource(d)}</td>
                 <td>
                   {props.operator?.role === "INCIDENT_COMMANDER" &&

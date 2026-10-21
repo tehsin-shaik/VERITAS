@@ -3,6 +3,7 @@ import { Card, Stat, Empty } from "../components/ui.js";
 import { Timeline } from "../components/Timeline.js";
 import { Checks } from "../components/Checks.js";
 import { checksOf } from "../lib/mission.js";
+import { isSwarmEvent, swarmVotes } from "../lib/swarm.js";
 
 const LAYERS = [
   {
@@ -31,6 +32,11 @@ const LAYERS = [
     how: "Key, signature, freshness, nonce, role and policy checks on the drone",
   },
   {
+    name: "Swarm quorum",
+    stops: "Rogue drones and enrolled drones that lie about where they are",
+    how: "Signed peer heartbeats checked against measured range; quarantine needs k of n trusted peers",
+  },
+  {
     name: "Audit chain",
     stops: "Rewriting history afterwards",
     how: "SHA-256 hash chain over every event",
@@ -44,6 +50,7 @@ export function SecurityPage(props: { store: MissionStore }) {
     sec && sec.attackStartS !== null && sec.firstDetectionS !== null
       ? `${(sec.firstDetectionS - sec.attackStartS).toFixed(1)} s`
       : "—";
+  const swarm = swarmVotes(events);
   const commandEvents = events.filter(
     (e) => e.type === "COMMAND_ACCEPTED" || e.type === "COMMAND_REJECTED",
   );
@@ -70,6 +77,75 @@ export function SecurityPage(props: { store: MissionStore }) {
           </div>
         ) : (
           <Empty>Start a scenario with an attack to see how it is caught.</Empty>
+        )}
+      </Card>
+
+      <Card
+        title="Swarm trust"
+        hint={
+          s?.swarm
+            ? "Peer heartbeats, range and direction checks and k-of-n quarantine votes"
+            : "Peer checks are off in this scenario"
+        }
+        className="wide"
+      >
+        {s && sec && s.swarm ? (
+          <div className="swarm">
+            <div className="stats">
+              <Stat
+                label="Heartbeats rejected"
+                value={sec.heartbeatsRejected}
+                tone={sec.heartbeatsRejected ? "crit" : ""}
+              />
+              <Stat label="Accusations rejected" value={sec.accusationsRejected} />
+              <Stat
+                label="Peer quarantines"
+                value={sec.swarmQuarantines}
+                tone={sec.swarmQuarantines ? "crit" : "ok"}
+              />
+            </div>
+            {swarm.objections.map((o) => (
+              <p key={o.suspectId} className="small">
+                <strong>{o.suspectId}</strong> objected to by {o.observers.join(", ")}
+              </p>
+            ))}
+            {swarm.rejected.map((r) => (
+              <p key={r.droneId} className="crit small">
+                {r.text}
+              </p>
+            ))}
+            {swarm.decisions.length ? (
+              <table className="votes">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Drone</th>
+                    <th>Against</th>
+                    <th>Vouching</th>
+                    <th>Result</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {swarm.decisions.map((d) => (
+                    <tr key={d.seq}>
+                      <td>{d.t.toFixed(1)} s</td>
+                      <td>{d.suspectId}</td>
+                      <td>{d.against.join(", ") || "—"}</td>
+                      <td>{d.for.join(", ") || "—"}</td>
+                      <td className={d.verdict === "Quarantined" ? "crit" : "warn"}>{d.verdict}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <Empty>No votes yet: every peer's claims match what the others measure.</Empty>
+            )}
+            <Timeline events={events} filter={isSwarmEvent} />
+          </div>
+        ) : (
+          <Empty>
+            Run a swarm preset (rogue drone, lying drone or false accuser) to see peer votes.
+          </Empty>
         )}
       </Card>
 

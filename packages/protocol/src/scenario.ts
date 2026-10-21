@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SwarmConfig } from "./swarm.js";
 import { CommandParams, CommandType } from "./command.js";
 import { Capability, DroneSpec } from "./drone.js";
 import { Vec3 } from "./geo.js";
@@ -88,6 +89,26 @@ export const AttackSpec = z.discriminatedUnion("kind", [
     batteryPct: z.number().min(0).max(100),
   }),
   z.object({
+    kind: z.literal("ROGUE_PEER"),
+    /** Identity the rogue claims in its heartbeats; it does not hold that drone's key. */
+    claimsId: z.string(),
+    afterDispatchS: z.number().nonnegative(),
+    pos: Vec3,
+  }),
+  z.object({
+    kind: z.literal("PEER_POSITION_LIE"),
+    /** Enrolled drone that signs heartbeats claiming a false position. */
+    droneId: z.string(),
+    afterDispatchS: z.number().nonnegative(),
+    offset: Vec3,
+  }),
+  z.object({
+    kind: z.literal("FALSE_ACCUSER"),
+    /** Enrolled drone that objects to every peer whatever it measures. */
+    droneId: z.string(),
+    afterDispatchS: z.number().nonnegative(),
+  }),
+  z.object({
     kind: z.literal("COMMAND_REPLAY"),
     afterApprovalS: z.number().nonnegative(),
   }),
@@ -118,6 +139,8 @@ export const Scenario = z
     drones: z.array(DroneSpec).min(1),
     mitigation: Mitigation,
     attacks: z.array(AttackSpec).default([]),
+    /** Peer heartbeats and k-of-n quarantine; off unless set. */
+    swarm: SwarmConfig.optional(),
   })
   .superRefine((s, ctx) => {
     const ids = new Set<string>();
@@ -129,6 +152,15 @@ export const Scenario = z
       if ("droneId" in a && a.droneId !== undefined && !ids.has(a.droneId)) {
         ctx.addIssue({ code: "custom", message: `attack targets unknown drone ${a.droneId}` });
       }
+      if (a.kind === "ROGUE_PEER" && !ids.has(a.claimsId)) {
+        ctx.addIssue({ code: "custom", message: `rogue peer claims unknown drone ${a.claimsId}` });
+      }
+    }
+    if (s.swarm && s.drones.length < s.swarm.quorumK + 1) {
+      ctx.addIssue({
+        code: "custom",
+        message: `swarm checks need at least ${s.swarm.quorumK + 1} drones for a ${s.swarm.quorumK}-of-n vote; this scenario has ${s.drones.length}`,
+      });
     }
   });
 export type Scenario = z.infer<typeof Scenario>;

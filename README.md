@@ -6,15 +6,15 @@ A simulation-first, cyber-resilient emergency-response platform for drones. Ever
 
 **Status:** simulation only. No PX4 SITL, no real hardware, and no live AI model has been evaluated yet. See [docs/VALIDATION.md](docs/VALIDATION.md) for exactly what is tested and how.
 
-| Phase                         | State                                                                                   |
-| ----------------------------- | --------------------------------------------------------------------------------------- |
-| 0. Tooling                    | Done: pnpm workspaces, strict TypeScript, ESLint, Prettier, Vitest, pre-commit hook, CI |
-| 1. Deterministic core         | Done: scenarios, state machine, GNSS-spoof detection, trust, signed commands, audit log |
-| 2. Gateway and command centre | Done: REST + WebSocket gateway, server-side signing, web UI with 3D digital twin        |
-| 3. AI decision support        | Done: advisory AI gateway with deadline and rule-based fallback, reports, SQLite        |
-| 4. Swarm trust                | Planned: signed heartbeats, peer pose checks, k-of-n quarantine                         |
-| 5. PX4 SITL and ROS 2         | Planned                                                                                 |
-| 6. Evaluation                 | Planned                                                                                 |
+| Phase                         | State                                                                                                         |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| 0. Tooling                    | Done: pnpm workspaces, strict TypeScript, ESLint, Prettier, Vitest, pre-commit hook, CI                       |
+| 1. Deterministic core         | Done: scenarios, state machine, GNSS-spoof detection, trust, signed commands, audit log                       |
+| 2. Gateway and command centre | Done: REST + WebSocket gateway, server-side signing, web UI with 3D digital twin                              |
+| 3. AI decision support        | Done: advisory AI gateway with deadline and rule-based fallback, reports, SQLite                              |
+| 4. Swarm trust                | Done (simulation): signed peer heartbeats, range and direction checks, k-of-n quarantine, three swarm attacks |
+| 5. PX4 SITL and ROS 2         | Planned                                                                                                       |
+| 6. Evaluation                 | Planned                                                                                                       |
 
 ## Requirements
 
@@ -96,18 +96,19 @@ Operator approval -> gateway signs the command -> drone-side verifier (key, sign
 - **Mission core** (`packages/core`): deterministic and tested. All safety decisions (trust, quarantine, policy, command verification) live here.
 - **Gateway** (`apps/gateway`): holds every signing key, signs commands for logged-in operators, streams events, stores closed incidents in SQLite and runs the AI advisor.
 - **Command centre** (`apps/web`): React + Three.js. It holds only a session token and rebuilds everything on screen from the gateway's event stream.
+- **Swarm trust** (`packages/core/src/swarm`): when a scenario has a `swarm` block, or a swarm attack is added, every drone sends a signed heartbeat each second. Peers reject heartbeats with an unknown, revoked or borrowed key, a bad signature, a stale timestamp or a replayed sequence number. They compare each claimed position with the simulated radio range and 3D direction (azimuth and elevation) they measure to that drone, so a lie cannot slide unseen along a sphere around the observer or hide in height. Once per round the votes are settled: a drone is quarantined only if at least `quorumK` (default 2) trusted peers object and they outnumber the peers vouching for it. A lone accusation contradicted by `quorumK` vouchers is not acted on. A drone outvoted that way against two different peers is discredited: its votes stop counting and it is quarantined, so a responder caught lying to the swarm loses its task. This needs the same `quorumK` contradicting peers as a quarantine vote. Objections in the log carry the error the observer reports, so a false accuser shows the gap it claims, not the true one. Swarm checks need at least `quorumK + 1` drones, so the scenario loader rejects them on the two-drone highway and clinic scenarios. Quarantine goes through the same path as a trust-based one, so the task is reassigned or the mission aborts safely if no backup is eligible. Try it with `pnpm sim sim/scenarios/solar-farm-inverter-fire.yaml --attack sim/attacks/peer-position-lie.yaml` (also `rogue-peer.yaml` and `false-accuser.yaml`), or the matching presets in the command centre.
 - **AI advisor**: when the mission posts its recommendation, the gateway asks the configured model for an on-scene analysis. Output must match a schema, arrive before the deadline and is labelled **AI** or **Rules**. Invalid output, timeouts, errors or no configuration all fall back to deterministic rule-based output. The engine never waits for it; a suggested command is only checked against the safety policy and shown, and approval always executes the scenario's planned mitigation. Advice is recorded in the audit chain. The Ask panel and post-incident reports work the same way.
 
 ### Command-centre views
 
-| Tab       | Shows                                                                                                                                                                                                                     |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Command   | Digital twin with the route flown and the planned route (station, then return to base), synthetic camera/thermal feed, mission steps, events, fleet, incident card, recommendation and advice, Ask panel, telemetry trust |
-| Incidents | Stored incidents, audit timeline, browser-side chain re-verification, JSON/CSV export, post-incident report                                                                                                               |
-| Fleet     | Every drone's status, battery, tank, trust and attestation; quarantine                                                                                                                                                    |
-| Security  | Detections, rejected commands and telemetry                                                                                                                                                                               |
-| Analytics | Runs, outcomes and response times                                                                                                                                                                                         |
-| System    | Secure data flow and validation status                                                                                                                                                                                    |
+| Tab       | Shows                                                                                                                                                                                                                                                                 |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Command   | Digital twin with the route flown and the planned route (station, then return to base), synthetic camera/thermal feed, mission steps, events, fleet (quarantined drones get a pulsing red ring), incident card, recommendation and advice, Ask panel, telemetry trust |
+| Incidents | Stored incidents, audit timeline, browser-side chain re-verification, JSON/CSV export, post-incident report                                                                                                                                                           |
+| Fleet     | Every drone's status, battery, tank, trust and attestation; quarantine                                                                                                                                                                                                |
+| Security  | Detections, rejected commands and telemetry; swarm trust: peer objections, k-of-n votes, rejected heartbeats, quarantine and reassignment                                                                                                                             |
+| Analytics | KPI tiles, response time and attacks stopped per run, mission records                                                                                                                                                                                                 |
+| System    | Secure data flow and validation status                                                                                                                                                                                                                                |
 
 The camera and thermal views are generated from simulated sensor values, not real video.
 
@@ -159,6 +160,7 @@ All routes are under `/api`. Everything except the first three needs `Authorizat
 - Simulation only; detector thresholds come from a noise model, not real receivers or airframes.
 - Signing keys are derived from the scenario seed so runs are reproducible. Real deployments need keys generated and stored on each device.
 - Dev accounts have no passwords; the gateway refuses to listen beyond localhost unless `EDR_ALLOW_REMOTE=1` is set.
-- Swarm peer checks and quorum quarantine are not built yet (phase 4).
+- Peer ranging and direction finding are simulated as the true range, azimuth and elevation plus Gaussian noise (0.5 m and 0.5° by default). There is no radio model (multipath, dropouts, jamming), and `quorumK` or more colluding drones can still quarantine an honest one.
+- In the stock fire scenario the backup drone's tank is too low to dispatch, so a peer quarantine of the responder aborts the mission rather than reassigning it.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) and [docs/VALIDATION.md](docs/VALIDATION.md).

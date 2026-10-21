@@ -81,7 +81,12 @@ export function buildApp(options: AppOptions = {}) {
       finalTrust: unit ? Math.round(unit.trust) : null,
       batteryPct: unit ? Math.round(unit.batteryPct) : null,
       attacksStopped:
-        (sec.detections.length ? 1 : 0) + sec.commandsRejected + (sec.telemetryRejected ? 1 : 0),
+        (sec.detections.length ? 1 : 0) +
+        sec.commandsRejected +
+        (sec.telemetryRejected ? 1 : 0) +
+        (sec.heartbeatsRejected ? 1 : 0) +
+        sec.swarmQuarantines +
+        (sec.accusationsRejected ? 1 : 0),
       waterUsedL: r.waterUsedL,
       adviceSource: s.advice?.source ?? null,
     };

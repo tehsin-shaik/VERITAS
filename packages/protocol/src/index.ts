@@ -6,3 +6,4 @@ export * from "./scenario.js";
 export * from "./telemetry.js";
 export * from "./wire.js";
 export * from "./ai.js";
+export * from "./swarm.js";
