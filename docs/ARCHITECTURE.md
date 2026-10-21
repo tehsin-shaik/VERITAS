@@ -6,7 +6,8 @@
 - **Gateway** (`apps/gateway`): sessions and roles, server-side command signing, the WebSocket event stream, SQLite storage for closed incidents, and the AI advisor.
 - **Mission core** (`packages/core`): state machine, trust engine, GNSS-spoof detectors, quarantine and task reassignment, safety policy, command and telemetry verification, hash-chained event log.
 - **Protocol** (`packages/protocol`): zod schemas and shared types for scenarios, commands, events, wire messages and AI output.
-- **Simulation** (`sim`): scenarios and attack files; PX4 SITL with ROS 2 later.
+- **PX4 bridge** (`apps/px4-bridge`): MAVLink link to a PX4 SITL vehicle, the `SitlFlight` adapter that lets PX4 fly one drone, and SITL run recording and replay.
+- **Simulation** (`sim`): scenarios and attack files, recorded PX4 SITL runs, and the ROS 2 workspace (`edr_ros2`).
 
 ## Data flow
 
@@ -37,6 +38,12 @@ Closed incidents, their full audit chains and generated reports are written to S
 ## Swarm trust
 
 `packages/core/src/swarm` holds the heartbeat signer and verifier and the quorum ledger. The mission engine runs one heartbeat round per `heartbeatS`: each drone signs its claimed position, each peer verifies the heartbeat and compares the claim with its own measured range, azimuth and elevation, and the ledger settles the round. Drones the ledger discredits are quarantined, which also keeps them out of dispatch and reassignment. Quarantine decisions go through the engine's existing quarantine and reassignment path and are written to the audit chain; the command centre only displays them.
+
+## PX4 SITL and ROS 2
+
+The engine accepts a `FlightLink`. When one is given, the drone it covers takes its pose from the autopilot instead of the built-in flight model; everything else (sensor synthesis, signed telemetry, plausibility checks, trust, quarantine, approval) is unchanged. The core keeps choosing where the drone should be (`targetFor`); `SitlFlight` translates that target into PX4 commands, holds a quarantined drone and returns it home after the mission, and records every tick. If the autopilot stops flying the task on its own (link lost, disarmed in flight, a failsafe mode), `SitlFlight` reports a fault and the core quarantines the drone through its usual path. A recording replays the engine exactly, so a SITL run can be inspected without PX4. PX4 local NED (origin at the drone's pad) maps to the site's east-north-up frame; repositions are sent as lat/lon offsets from PX4's home.
+
+The ROS 2 node is a read-only client of the gateway: it logs in as the viewer and republishes the WebSocket stream as ROS 2 topics. It cannot send commands.
 
 ## Decisions
 

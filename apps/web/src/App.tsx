@@ -45,6 +45,7 @@ export function App() {
   }, []);
 
   const s = store.snapshot;
+  const px4 = s?.source === "PX4_SITL";
   const d = assignedDrone(s);
   const ready = s
     ? s.drones.filter((x) => x.status === "READY" || x.status === "ASSIGNED").length
@@ -94,7 +95,9 @@ export function App() {
           <Badge tone={store.connected ? "ok" : "crit"}>
             {store.connected ? "Gateway live" : "Gateway offline"}
           </Badge>
-          <Badge tone="muted">Source: simulation</Badge>
+          <Badge tone={s?.source === "PX4_SITL" ? "info" : "muted"}>
+            {s?.source === "PX4_SITL" ? "Source: PX4 SITL" : "Source: simulation"}
+          </Badge>
           {ai && (
             <Badge tone={ai.configured ? "info" : "muted"}>
               {ai.configured ? `Advisor: ${ai.model}` : "Advisor: rules only"}
@@ -147,7 +150,13 @@ export function App() {
           </select>
           <div className="seg">
             {[1, 2, 4].map((x) => (
-              <button key={x} className={x === speed ? "active" : ""} onClick={() => setSpeed(x)}>
+              <button
+                key={x}
+                className={x === (px4 ? 1 : speed) ? "active" : ""}
+                disabled={px4}
+                title={px4 ? "PX4 SITL runs in real time" : undefined}
+                onClick={() => setSpeed(x)}
+              >
                 ×{x}
               </button>
             ))}

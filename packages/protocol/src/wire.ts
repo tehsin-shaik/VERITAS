@@ -44,6 +44,16 @@ export interface RankView {
   reasons: string[];
 }
 
+/** Live link to an external autopilot. Present only when a drone is flown by PX4 SITL. */
+export interface AutopilotView {
+  droneId: string;
+  link: "WAITING" | "CONNECTED" | "LOST";
+  /** PX4 flight mode from the last HEARTBEAT, e.g. HOLD, TAKEOFF, RTL. */
+  mode: string;
+  armed: boolean;
+  heartbeatAgeS: number | null;
+}
+
 export interface MissionSnapshot {
   runId: string;
   presetId: string;
@@ -85,6 +95,9 @@ export interface MissionSnapshot {
   swarm: boolean;
   waterUsedL: number;
   auditHead: string;
+  /** Where flight comes from: the built-in model, or PX4 software-in-the-loop for one drone. */
+  source: "SIMULATION" | "PX4_SITL";
+  autopilot: AutopilotView | null;
 }
 
 export interface PresetView {

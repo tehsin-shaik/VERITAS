@@ -482,7 +482,11 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
         <div className="chips">
           {s && <span className="chip">{s.state.replaceAll("_", " ").toLowerCase()}</span>}
           {s && <span className="chip mono">T+{fmtT(s.t)}</span>}
-          {s && <span className="chip info">SIM ×{s.speed}</span>}
+          {s && (
+            <span className="chip info">
+              {s.source === "PX4_SITL" ? "PX4 SITL" : "SIM"} ×{s.speed}
+            </span>
+          )}
         </div>
         <div className="seg">
           {(["AUTO", "ORBIT", "FOLLOW", "TOP"] as const).map((m) => (

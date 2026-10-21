@@ -11,8 +11,8 @@ import { CommandParams, CommandType } from "@edr/protocol";
 import { auditToCsv, auditToJson } from "@edr/core";
 import { z } from "zod";
 import { AiAdvisor, AnswerSchema, buildReport, chatPrompt, ruleAnswer } from "./ai/index.js";
-import { PRESETS } from "./presets.js";
-import { MissionSession } from "./session.js";
+import { PRESETS, presetScenario } from "./presets.js";
+import { MissionSession, type SessionOptions } from "./session.js";
 import { ACCOUNTS, Sessions } from "./signing/accounts.js";
 import { IncidentStore } from "./store/db.js";
 
@@ -46,6 +46,10 @@ export interface AppOptions {
   tokenTtlMs?: number;
   /** Extra browser origins allowed on the event stream besides the gateway's own host. */
   allowedOrigins?: readonly string[];
+  /** Fly this drone on PX4 SITL in every mission; the link is re-anchored to its pad each time. */
+  autopilot?: SessionOptions["autopilot"] & {
+    useHome?(home: { x: number; y: number; z: number }): void;
+  };
 }
 
 export function buildApp(options: AppOptions = {}) {
@@ -144,7 +148,15 @@ export function buildApp(options: AppOptions = {}) {
         const preset = body.success ? PRESETS.find((p) => p.id === body.data.presetId) : undefined;
         if (!body.success || !preset) return reply.code(400).send({ error: "unknown preset" });
         current?.dispose();
+        const ap = options.autopilot;
+        if (ap) {
+          const drone = presetScenario(preset).drones.find((d) => d.id === ap.droneId);
+          if (!drone)
+            return reply.code(400).send({ error: `${ap.droneId} is not in this scenario` });
+          ap.useHome?.(drone.home);
+        }
         current = new MissionSession(preset, broadcast, close, {
+          autopilot: ap,
           speed: body.data.speed,
           handsFree: body.data.handsFree,
           defenses: body.data.defenses,

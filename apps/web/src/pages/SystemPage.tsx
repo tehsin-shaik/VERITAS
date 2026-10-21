@@ -74,7 +74,16 @@ const VALIDATION = [
     "Contract tests with hand-written provider responses, offline and stuck providers",
   ],
   ["Live AI model", "Not yet", "No model has been connected or evaluated"],
-  ["PX4 SITL", "Not yet", "Planned"],
+  [
+    "PX4 SITL",
+    "Validated in simulation",
+    "Fire scenario flown on PX4 v1.15.4 SIH over MAVLink; the recorded run replays in tests",
+  ],
+  [
+    "ROS 2 bridge",
+    "Validated in simulation",
+    "Humble package builds with colcon; topics checked against a live gateway",
+  ],
   [
     "Real hardware and RF",
     "Not yet",

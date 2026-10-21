@@ -1,6 +1,6 @@
 # Threat model
 
-> "Status" says what exists in code today; all of it is simulation only.
+> "Status" says what exists in code today; all of it is simulation or PX4 SITL only, never real hardware.
 
 | Threat                                | Example                                   | Defence                                                                                                                       | Status                                                                                                                                           |
 | ------------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -22,4 +22,5 @@
 - Discrediting lasts for the rest of the run.
 - Simulated keys are derived from the scenario seed so runs are reproducible. Real deployments need keys generated and stored on the device.
 - The AI advisor can still be wrong while passing its schema. It cannot actuate anything, but an operator could be misled; that is why the plan, interlocks and policy result are shown next to the advice.
+- The MAVLink link to PX4 SITL is unsigned and on localhost. The bridge trusts PX4's reported position as the drone's true position; a compromised autopilot is out of scope. Only core decisions become PX4 commands, and the ROS 2 node is read-only.
 - Prompt injection through event text is reduced (facts are sent as JSON and marked as data) but not ruled out.

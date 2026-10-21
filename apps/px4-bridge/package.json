@@ -1,0 +1,17 @@
+{
+  "name": "@edr/px4-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "sitl": "tsx src/cli.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@edr/core": "workspace:*",
+    "@edr/protocol": "workspace:*",
+    "node-mavlink": "2.3.0"
+  }
+}

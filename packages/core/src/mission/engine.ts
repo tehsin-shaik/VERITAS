@@ -58,9 +58,22 @@ export interface Operator {
   role: Role;
 }
 
+/**
+ * An external flight controller (PX4 SITL) flying some drones. The engine still decides where
+ * each drone should go; the link only reports where the autopilot says the drone is.
+ */
+export interface FlightLink {
+  /** Latest autopilot pose for the drone in site coordinates, or null to use the built-in model. */
+  pose(droneId: string): { pos: Vec3; vel: Vec3 } | null;
+  /** Why the autopilot can no longer be trusted to fly the task (link lost, failsafe), or null. */
+  fault?(droneId: string): string | null;
+}
+
 export interface EngineOptions {
   /** Approve automatically after the scenario's approval delay (headless runs). Default true. */
   autoApprove?: boolean;
+  /** Drones flown by an external autopilot instead of the built-in flight model. */
+  flight?: FlightLink;
   /** Run detectors, trust scoring and navigation recovery. Off only for baseline comparisons. */
   defenses?: boolean;
 }
@@ -170,6 +183,7 @@ export class MissionEngine {
   private readonly rejectedSenders = new Set<string>();
   private nextHeartbeatT = 0;
   private rogueKeys: KeyPair | undefined;
+  private readonly flight: FlightLink | null;
 
   constructor(
     readonly scenario: Scenario,
@@ -177,6 +191,7 @@ export class MissionEngine {
   ) {
     this.autoApprove = options.autoApprove ?? true;
     this.defenses = options.defenses ?? true;
+    this.flight = options.flight ?? null;
     this.clock = new SimClock(scenario.tickHz);
     this.rng = new Rng(scenario.seed);
     this.commandRng = this.rng.fork("commands");
@@ -526,6 +541,12 @@ export class MissionEngine {
     const station = this.standoffPoint(drone);
     const home = drone.spec.home;
     return [station, vec(home.x, home.y, drone.spec.cruiseAltM), home];
+  }
+
+  /** Where the core wants a drone to fly now; null when it has no task in flight. */
+  targetFor(droneId: string): Vec3 | null {
+    const drone = this.drones.get(droneId);
+    return drone ? this.flightTarget(drone) : null;
   }
 
   protected flightTarget(drone: DroneState): Vec3 | null {
@@ -878,7 +899,17 @@ export class MissionEngine {
     const dt = this.clock.dt;
     for (const drone of this.drones.values()) {
       const target = this.flightTarget(drone);
-      if (target) {
+      const external = this.flight?.pose(drone.spec.id) ?? null;
+      if (external) {
+        // The autopilot flies on its own sensors, so its estimate is the drone's position here.
+        drone.airborne = drone.airborne || target !== null || external.pos.z > 1;
+        drone.body = { pos: external.pos, vel: external.vel };
+        drone.nav = external.pos;
+        const fault = this.flight?.fault?.(drone.spec.id) ?? null;
+        if (fault && drone.status !== "QUARANTINED" && !this.machine.terminal) {
+          this.quarantine(drone, `autopilot fault: ${fault}`);
+        }
+      } else if (target) {
         drone.airborne = true;
         // The controller steers from its own position estimate; the error carries into the true body.
         const estimate = this.navEstimate(drone);

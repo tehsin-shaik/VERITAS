@@ -1,0 +1,9 @@
+{
+  "outcome": "RESOLVED",
+  "closedAtS": 88.8,
+  "responseTimeS": 75.5,
+  "assigned": "ER-02",
+  "events": 18,
+  "auditValid": true,
+  "auditHead": "4cd8825b576232e2f5c4c4d35cd1033187ddb4db65b3ae2873ec6ed88cf12b3a"
+}

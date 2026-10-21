@@ -12,6 +12,7 @@
   "dependencies": {
     "@edr/core": "workspace:*",
     "@edr/protocol": "workspace:*",
+    "@edr/px4-bridge": "workspace:*",
     "@fastify/websocket": "11.3.4",
     "fastify": "5.12.7",
     "zod": "4.6.7"

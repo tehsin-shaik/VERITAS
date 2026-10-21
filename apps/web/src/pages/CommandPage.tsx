@@ -8,6 +8,7 @@ import { Checks } from "../components/Checks.js";
 import { DroneFeed } from "../components/DroneFeed.js";
 import { Spark } from "../components/Spark.js";
 import { AdviceBlock, AskPanel } from "../components/Advice.js";
+import { AutopilotCard } from "../components/Autopilot.js";
 import { api } from "../lib/api.js";
 import {
   assignedDrone,
@@ -135,8 +136,16 @@ export function CommandPage(props: {
             s && (
               <span className="inc-id">
                 <span className="mono muted">{s.incident.id}</span>
-                <Badge tone={active ? (SEVERITY_TONE[s.incident.severity] ?? "warn") : "ok"}>
-                  {active ? s.incident.severity : "CLOSED"}
+                <Badge
+                  tone={
+                    active
+                      ? (SEVERITY_TONE[s.incident.severity] ?? "warn")
+                      : s.state === "ABORTED"
+                        ? "crit"
+                        : "ok"
+                  }
+                >
+                  {active ? s.incident.severity : s.state === "ABORTED" ? "ABORTED" : "CLOSED"}
                 </Badge>
               </span>
             )
@@ -243,13 +252,26 @@ export function CommandPage(props: {
         <Card title="Telemetry trust" hint="Can the responder's data be trusted?">
           {d && s ? (
             <>
-              <div className="trust-row">
-                <strong className={`trust-num ${trustTone(d.trust)}`}>{Math.round(d.trust)}</strong>
-                <span className="muted">
-                  /100 · {d.id} {d.name}
-                </span>
-              </div>
-              <Meter value={d.trust} tone={trustTone(d.trust)} marks={[25, 70, 80]} />
+              {d.status === "QUARANTINED" ? (
+                <div className="trust-row">
+                  <Badge tone="crit">Quarantined</Badge>
+                  <span className="muted">
+                    {d.id} {d.name} · its data is no longer used
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <div className="trust-row">
+                    <strong className={`trust-num ${trustTone(d.trust)}`}>
+                      {Math.round(d.trust)}
+                    </strong>
+                    <span className="muted">
+                      /100 · {d.id} {d.name}
+                    </span>
+                  </div>
+                  <Meter value={d.trust} tone={trustTone(d.trust)} marks={[25, 70, 80]} />
+                </>
+              )}
               <dl className="kv">
                 <dt>GNSS</dt>
                 <dd className={d.gnssIsolated ? "crit" : ""}>
@@ -277,6 +299,8 @@ export function CommandPage(props: {
             <Empty>Shown once a drone is dispatched.</Empty>
           )}
         </Card>
+
+        {s?.autopilot && <AutopilotCard autopilot={s.autopilot} />}
       </div>
     </div>
   );

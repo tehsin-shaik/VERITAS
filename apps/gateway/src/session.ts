@@ -1,6 +1,13 @@
 import { randomBytes } from "node:crypto";
-import type { AiAdvice, MissionEvent, MissionSnapshot, ServerMessage } from "@edr/protocol";
+import type {
+  AiAdvice,
+  AutopilotView,
+  MissionEvent,
+  MissionSnapshot,
+  ServerMessage,
+} from "@edr/protocol";
 import { MissionEngine } from "@edr/core";
+import { SitlFlight, type Autopilot } from "@edr/px4-bridge";
 import { adviceEventData, adviseOnScene, type AiAdvisor } from "./ai/index.js";
 import { presetScenario, type Preset } from "./presets.js";
 
@@ -13,6 +20,8 @@ export interface SessionOptions {
   defenses?: boolean | undefined;
   /** Asked for on-scene advice when the engine posts its recommendation. Never awaited by the engine. */
   advisor?: AiAdvisor | undefined;
+  /** Fly one drone on this autopilot (PX4 SITL) instead of the built-in model. Forces speed 1. */
+  autopilot?: { droneId: string; link: Autopilot } | undefined;
 }
 
 /** One live mission: steps the engine on a wall-clock timer and fans out events. */
@@ -24,9 +33,11 @@ export class MissionSession {
   advice: AiAdvice | null = null;
   private readonly advisor: AiAdvisor | null;
   private timer: NodeJS.Timeout | null = null;
+  private watch: NodeJS.Timeout | null = null;
   private sent = 0;
   private advising = false;
   private disposed = false;
+  private readonly sitl: SitlFlight | null;
 
   constructor(
     readonly preset: Preset,
@@ -34,12 +45,17 @@ export class MissionSession {
     private readonly onClose: (session: MissionSession) => void,
     options: SessionOptions = {},
   ) {
-    this.speed = options.speed ?? 1;
+    // PX4 SITL runs in real time, so the mission clock cannot be sped up.
+    this.speed = options.autopilot ? 1 : (options.speed ?? 1);
     this.handsFree = options.handsFree ?? false;
     this.advisor = options.advisor ?? null;
+    this.sitl = options.autopilot
+      ? new SitlFlight(options.autopilot.droneId, options.autopilot.link)
+      : null;
     this.engine = new MissionEngine(presetScenario(preset), {
       autoApprove: this.handsFree,
       defenses: options.defenses ?? true,
+      ...(this.sitl ? { flight: this.sitl } : {}),
     });
   }
 
@@ -57,6 +73,8 @@ export class MissionSession {
   dispose(): void {
     this.disposed = true;
     this.stop();
+    if (this.watch) clearInterval(this.watch);
+    this.watch = null;
   }
 
   /**
@@ -86,6 +104,7 @@ export class MissionSession {
     if (!this.engine.machine.terminal && this.engine.t >= this.engine.scenario.maxDurationS) {
       this.engine.abort("mission time limit reached");
     }
+    this.sitl?.afterStep(this.engine);
     this.flush();
   }
 
@@ -101,6 +120,13 @@ export class MissionSession {
     if (this.engine.machine.terminal && this.timer) {
       this.stop();
       this.onClose(this);
+      // The autopilot keeps flying (returning home) after the mission closes; keep its card live.
+      if (this.sitl && !this.disposed) {
+        this.watch = setInterval(
+          () => this.broadcast({ type: "frame", snapshot: this.snapshot() }),
+          1000,
+        );
+      }
     }
   }
 
@@ -175,6 +201,19 @@ export class MissionSession {
       swarm: e.scenario.swarm !== undefined,
       waterUsedL: r.waterUsedL,
       auditHead: r.auditHead,
+      source: this.sitl ? "PX4_SITL" : "SIMULATION",
+      autopilot: this.sitl ? this.autopilotView(this.sitl) : null,
+    };
+  }
+
+  private autopilotView(sitl: SitlFlight): AutopilotView {
+    const st = sitl.status();
+    return {
+      droneId: sitl.droneId,
+      link: st.link,
+      mode: st.mode,
+      armed: st.armed,
+      heartbeatAgeS: st.heartbeatAgeS === null ? null : r1(st.heartbeatAgeS),
     };
   }
 }

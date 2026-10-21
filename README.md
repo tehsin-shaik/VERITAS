@@ -4,7 +4,7 @@
 
 A simulation-first, cyber-resilient emergency-response platform for drones. Every drone and operator has its own cryptographic identity, every command is signed and checked on the drone, and telemetry is tested against physics and the drone's other sensors. When GNSS is spoofed the responder drops it and flies on visual odometry and IMU; when a drone cannot be trusted it is quarantined and its task reassigned. Safety-critical actions need human approval, an optional AI advisor only explains and recommends, and every decision goes into a hash-chained audit log.
 
-**Status:** simulation only. No PX4 SITL, no real hardware, and no live AI model has been evaluated yet. See [docs/VALIDATION.md](docs/VALIDATION.md) for exactly what is tested and how.
+**Status:** simulation and PX4 software-in-the-loop (SITL) only. One drone can be flown by a simulated PX4 autopilot over MAVLink, and a ROS 2 package mirrors the mission onto ROS topics. No real hardware has been flown and no live AI model has been evaluated. See [docs/VALIDATION.md](docs/VALIDATION.md) for exactly what is tested and how.
 
 | Phase                         | State                                                                                                         |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -13,7 +13,7 @@ A simulation-first, cyber-resilient emergency-response platform for drones. Ever
 | 2. Gateway and command centre | Done: REST + WebSocket gateway, server-side signing, web UI with 3D digital twin                              |
 | 3. AI decision support        | Done: advisory AI gateway with deadline and rule-based fallback, reports, SQLite                              |
 | 4. Swarm trust                | Done (simulation): signed peer heartbeats, range and direction checks, k-of-n quarantine, three swarm attacks |
-| 5. PX4 SITL and ROS 2         | Planned                                                                                                       |
+| 5. PX4 SITL and ROS 2         | Done (SITL): MAVLink bridge to PX4 SIH, recorded and replayable SITL runs, ROS 2 Humble topic bridge          |
 | 6. Evaluation                 | Planned                                                                                                       |
 
 ## Requirements
@@ -47,6 +47,8 @@ Open http://localhost:5173. The UI signs in as the Incident Commander by default
 | `pnpm --filter @edr/web build`                                         | Production build of the UI into `apps/web/dist`                                |
 | `pnpm check:bundle`                                                    | Build the UI and fail if private-key material or signing code is in the bundle |
 | `pnpm sim <scenario.yaml> [--attack <attack.yaml>]... [--no-defenses]` | Run a scenario headless and write results to `experiments/results/`            |
+| `pnpm sitl run <scenario.yaml> [--drone ER-02] [--out DIR]`            | Fly the mission with one drone on a running PX4 SITL vehicle and record it     |
+| `pnpm sitl replay <scenario.yaml> <sitl-run.json>`                     | Re-run a recorded SITL run without PX4                                         |
 
 Headless examples:
 
@@ -142,22 +144,66 @@ All routes are under `/api`. Everything except the first three needs `Authorizat
 
 ## Repository layout
 
-| Path                          | What lives there                                                                         |
-| ----------------------------- | ---------------------------------------------------------------------------------------- |
-| `apps/web`                    | Command-centre UI and 3D digital twin                                                    |
-| `apps/gateway`                | API server: sessions, command signing, AI advisor, WebSocket events, SQLite storage      |
-| `packages/core`               | Deterministic mission core: state machine, detectors, trust, policy, commands, audit log |
-| `packages/protocol`           | Shared message types and schemas, plus a signed-command test vector                      |
-| `sim/scenarios`               | Scenarios: solar-farm inverter fire, highway collision, clinic medical drop              |
-| `sim/attacks`                 | Attacks: GNSS jump, GNSS drift, command replay, command tamper, telemetry forgery        |
-| `sim/px4-sitl`, `sim/ros2_ws` | PX4 SITL and ROS 2 integration (phase 5, empty for now)                                  |
-| `experiments`                 | Headless run output (`results/` is git-ignored)                                          |
-| `docs`                        | Architecture, threat model, validation, decision records                                 |
-| `scripts`                     | `check-web-bundle.mjs` (key-material check for the UI build)                             |
+| Path                | What lives there                                                                         |
+| ------------------- | ---------------------------------------------------------------------------------------- |
+| `apps/web`          | Command-centre UI and 3D digital twin                                                    |
+| `apps/gateway`      | API server: sessions, command signing, AI advisor, WebSocket events, SQLite storage      |
+| `packages/core`     | Deterministic mission core: state machine, detectors, trust, policy, commands, audit log |
+| `packages/protocol` | Shared message types and schemas, plus a signed-command test vector                      |
+| `sim/scenarios`     | Scenarios: solar-farm inverter fire, highway collision, clinic medical drop              |
+| `sim/attacks`       | Attacks: GNSS jump, GNSS drift, command replay, command tamper, telemetry forgery        |
+| `apps/px4-bridge`   | MAVLink link to PX4 SITL, SITL flight adapter, run recording and replay                  |
+| `sim/px4-sitl/runs` | Recorded PX4 SITL runs (replayed by the tests)                                           |
+| `sim/ros2_ws`       | ROS 2 Humble workspace with the `edr_ros2` gateway bridge package                        |
+| `experiments`       | Headless run output (`results/` is git-ignored)                                          |
+| `docs`              | Architecture, threat model, validation, decision records                                 |
+| `scripts`           | `check-web-bundle.mjs` (key-material check for the UI build)                             |
+
+## PX4 SITL and ROS 2
+
+Both are optional and need Linux (tested on Ubuntu 22.04). Nothing here has run on a real vehicle.
+
+**PX4 SITL.** Build PX4 v1.15 and start its headless simulator (SIH, no Gazebo or GPU needed):
+
+```bash
+git clone --branch v1.15.4 --recursive https://github.com/PX4/PX4-Autopilot.git
+cd PX4-Autopilot && make px4_sitl_default
+cd build/px4_sitl_default && PX4_SIM_MODEL=sihsim_quadx HEADLESS=1 ./bin/px4 -d
+```
+
+Then, from this repo:
+
+```bash
+pnpm sitl run sim/scenarios/solar-farm-inverter-fire.yaml     # flies ER-02 on PX4, records the run
+pnpm sitl replay sim/scenarios/solar-farm-inverter-fire.yaml sim/px4-sitl/runs/solar-farm-inverter-fire/sitl-run.json
+EDR_PX4_DRONE=ER-02 pnpm dev                                  # the same in the command centre
+```
+
+The core still decides everything: it picks the responder, checks telemetry and approves actions. The bridge only turns the core's flight target into PX4 commands (arm and take off, reposition, hold when quarantined, return to launch) and feeds PX4's position back through the usual telemetry checks. It talks MAVLink on localhost UDP 14540/14580 (PX4's offboard link). With `EDR_PX4_DRONE` set, missions run at 1× because PX4 runs in real time, the header shows **Source: PX4 SITL**, and the command view adds an **Autopilot link** card (link state, PX4 mode, arming, heartbeat age).
+
+**ROS 2.** With ROS 2 Humble installed and the gateway running:
+
+```bash
+cd sim/ros2_ws && source /opt/ros/humble/setup.bash
+colcon build && source install/setup.bash
+ros2 run edr_ros2 gateway_bridge     # parameters: gateway_url, account (default obs-1, read-only)
+```
+
+| Topic                      | Type                                | Content                                          |
+| -------------------------- | ----------------------------------- | ------------------------------------------------ |
+| `/edr/drones/<er_0N>/pose` | `geometry_msgs/PoseStamped`         | Drone position, frame `edr_site` (east-north-up) |
+| `/edr/mission/state`       | `std_msgs/String` (transient local) | Mission state                                    |
+| `/edr/events`              | `std_msgs/String`                   | Each mission event as JSON                       |
+| `/edr/fleet`               | `diagnostic_msgs/DiagnosticArray`   | Per-drone trust, status, attestation, GNSS state |
+| `/edr/security`            | `diagnostic_msgs/DiagnosticArray`   | Rejection counters and swarm quarantines         |
+
+The node signs in as the viewer, so it can watch but never command. Run its tests with `colcon test` (if a user-installed pytest plugin breaks the old system pytest, set `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`).
 
 ## Limits
 
-- Simulation only; detector thresholds come from a noise model, not real receivers or airframes.
+- Simulation and PX4 SITL only; detector thresholds come from a noise model, not real receivers or airframes.
+- In PX4 SITL only one drone is flown by PX4; the others use the built-in model. GNSS, visual-odometry and IMU readings for that drone are still synthesised from PX4's position, so GNSS-spoof attacks are not injected into PX4's own estimator. MAVLink signing is not used.
+- PX4's simulator needs spare CPU. On an overloaded VM (software-rendered browser 3D at high resolution plus screen recording) its simulated sensors dropped out and PX4 landed and disarmed itself. The core now treats a lost link, an unexpected disarm or a PX4 failsafe mode during a task as an autopilot fault and quarantines the drone, so the task is reassigned or the mission aborts safely.
 - Signing keys are derived from the scenario seed so runs are reproducible. Real deployments need keys generated and stored on each device.
 - Dev accounts have no passwords; the gateway refuses to listen beyond localhost unless `EDR_ALLOW_REMOTE=1` is set.
 - Peer ranging and direction finding are simulated as the true range, azimuth and elevation plus Gaussian noise (0.5 m and 0.5° by default). There is no radio model (multipath, dropouts, jamming), and `quorumK` or more colluding drones can still quarantine an honest one.

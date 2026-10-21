@@ -1,9 +1,10 @@
+import { fileURLToPath } from "node:url";
 // Fails if the built web bundle contains anything that looks like signing key material
 // or server-only signing code. Run after `pnpm --filter @edr/web build`.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-const dist = new URL("../apps/web/dist/", import.meta.url).pathname;
+const dist = fileURLToPath(new URL("../apps/web/dist/", import.meta.url));
 const FORBIDDEN = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, "PEM private key"],
   [/\bprivateKey\b/, "private key reference"],

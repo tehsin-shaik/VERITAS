@@ -1,6 +1,6 @@
 # Validation
 
-Everything below is **simulation only**: a built-in kinematic model with synthetic GNSS, IMU and visual-odometry noise. Nothing has been run on PX4 SITL or real hardware yet, and the numbers say nothing about real receivers, real spoofers or real airframes.
+Everything below is **simulation**: either the built-in kinematic model with synthetic GNSS, IMU and visual-odometry noise, or (where marked **PX4 SITL**) the PX4 autopilot running in software against its own simulator. Nothing has been run on real hardware, and the numbers say nothing about real receivers, real spoofers or real airframes.
 
 ## How to reproduce
 
@@ -79,9 +79,36 @@ Defended runs are slightly faster than the no-attack run in some scenarios becau
 | `peer-position-lie` | ER-02 signs a position 300 m off; all three peers object and it is quarantined at 21.0 s              | ABORTED: no eligible backup |
 | `false-accuser`     | ER-01 objects to every peer; outvoted on ER-02 and ER-03, it is discredited and quarantined at 19.0 s | RESOLVED                    |
 
+## PX4 SITL (software in the loop)
+
+Setup: PX4 v1.15.4 built from source (`make px4_sitl_default`) on Ubuntu 22.04, run headless with the SIH quadcopter (`PX4_SIM_MODEL=sihsim_quadx`), linked over MAVLink UDP on localhost.
+
+| Run                                      | What happened                                                                                                                                                           | Outcome  |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `pnpm sitl run solar-farm-inverter-fire` | Core dispatched ER-02 at T+15.5; PX4 armed, took off and repositioned to the standoff point; on scene at T+75–76; approved spray; resolved; PX4 then returned to launch | RESOLVED |
+| `pnpm sitl replay …/sitl-run.json`       | Recorded autopilot telemetry replayed without PX4; same outcome and audit-chain head as the live run                                                                    | RESOLVED |
+
+The recorded run (`sim/px4-sitl/runs/solar-farm-inverter-fire/`, 88.8 s mission, response time 75.5 s, 18 events) is replayed by `apps/px4-bridge/tests/replay.test.ts`. Live runs take real time and PX4 timing varies, so two live runs give different audit heads; a recording always replays identically. Bridge decisions (takeoff, reposition, hold on quarantine, return) and the gateway's PX4 snapshot fields are unit-tested against a fake autopilot. The Autopilot link card was checked in Chromium against a live PX4 SITL mission.
+
+### Browser test against live PX4 SITL
+
+Run in Chromium on this VM with `EDR_PX4_DRONE=ER-02`:
+
+- Clean fire mission: RESOLVED at 91.5 s with trust 100; a second mission without restarting PX4 RESOLVED at 77.6 s.
+- GPS spoof: the ~760 m false fix was isolated, navigation fell back to visual odometry + IMU, a replayed command was rejected, RESOLVED at 66.5 s.
+- Lying drone: 3 peer votes quarantined ER-02 at 21.0 s and PX4 held position (PX4 itself reported Hold, no failsafe); the mission ABORTED because no other drone was eligible.
+- The first clean run failed: the VM was overloaded (software-rendered 3D at 3200×2400 plus screen recording), PX4's simulated barometer and compass dropped out, and PX4 landed and disarmed itself while the mission still showed EN_ROUTE. It only aborted at 158.7 s, when the position jumps cost ER-02 its trust. The overload is a likely cause, not a proven one. Since then the bridge reports a lost link, an unexpected disarm or a PX4 failsafe mode (TERMINATION, LAND, RTL, manual modes) during a task as an autopilot fault, and the core quarantines the drone on the next tick; this is unit-tested against a fake autopilot for all four cases. Link loss was also re-checked on live PX4 SITL from the command line: killing PX4 (`kill -9`) 12 s after ER-02 launched got it quarantined for "autopilot link lost" about 2–3 s later (T+29.9 s), and the mission ABORTED because no other drone was eligible; replay matched. If the link is already lost before dispatch, the drone is quarantined and never launched. Disarm and failsafe modes were not re-triggered on PX4.
+- After a mission closes the Autopilot link card keeps updating (PX4 returning home); unit-tested with fake timers.
+
+## ROS 2
+
+`sim/ros2_ws/src/edr_ros2` builds with `colcon build` on ROS 2 Humble (Ubuntu 22.04) and its 4 pytest tests for the message mapping pass under `colcon test`. Against a live gateway running the lying-drone preset, `ros2 topic list` showed all `/edr/...` topics, `/edr/mission/state` went IDLE → … → REASSIGNING → ABORTED, and `/edr/fleet` carried each drone's trust and status. That check was by hand; there is no automated ROS 2 integration test.
+
 ## Not validated yet
 
-- PX4 SITL, Gazebo, MAVLink signing, SROS2
+- Real hardware, real PX4 flight controllers and real radios
+- GNSS spoofing inside PX4's own estimator (attacks are applied to the core's synthetic GNSS feed, not to PX4)
+- PX4 SITL with more than one PX4 vehicle, Gazebo, MAVLink signing, SROS2
 - Real GNSS receivers or spoofing hardware; the C/N0 check uses a simplified signal model
 - Swarm peer checks on real radios, with packet loss, or against `quorumK` or more colluding drones
 - The command-centre UI was checked by hand in Chromium only (login, GNSS-spoof run, approval, every tab); no other browsers, no mobile layouts

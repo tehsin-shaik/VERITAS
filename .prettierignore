@@ -3,3 +3,7 @@ node_modules
 dist
 coverage
 experiments/results
+sim/px4-sitl/runs
+sim/ros2_ws/build
+sim/ros2_ws/install
+sim/ros2_ws/log
