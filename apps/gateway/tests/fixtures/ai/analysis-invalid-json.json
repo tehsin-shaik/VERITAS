@@ -1,0 +1,15 @@
+{
+  "id": "chatcmpl-fixture",
+  "object": "chat.completion",
+  "model": "fixture-model",
+  "choices": [
+    {
+      "index": 0,
+      "finish_reason": "stop",
+      "message": {
+        "role": "assistant",
+        "content": "The inverter is on fire. I recommend level 2 mist."
+      }
+    }
+  ]
+}

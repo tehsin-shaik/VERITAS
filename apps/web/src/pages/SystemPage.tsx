@@ -30,7 +30,16 @@ const FLOW = [
     items: [
       "Holds all signing keys",
       "Signs commands for logged-in operators",
-      "Streams mission events over WebSocket",
+      "Streams mission events over WebSocket (single-use tickets)",
+      "Stores closed incidents in SQLite",
+    ],
+  },
+  {
+    name: "Advisor",
+    items: [
+      "Optional model behind a hard deadline",
+      "Schema-checked output, labelled AI or rules",
+      "Suggestions checked against policy; never executed",
     ],
   },
   {
@@ -59,6 +68,12 @@ const VALIDATION = [
     "Integration tests with injected HTTP and WebSocket clients",
   ],
   ["Web command centre", "Validated in Chromium", "Browser test of the main mission path"],
+  [
+    "Advisor fallback and deadline",
+    "Validated",
+    "Contract tests with hand-written provider responses, offline and stuck providers",
+  ],
+  ["Live AI model", "Not yet", "No model has been connected or evaluated"],
   ["PX4 SITL", "Not yet", "Planned"],
   [
     "Real hardware and RF",

@@ -1,4 +1,6 @@
 import { useState } from "react";
+import type { IncidentReport } from "@edr/protocol";
+import { SourceBadge } from "../components/Advice.js";
 import type { MissionStore } from "../state/store.js";
 import { Card, Badge, Empty } from "../components/ui.js";
 import { api } from "../lib/api.js";
@@ -10,6 +12,10 @@ export function IncidentsPage(props: { store: MissionStore }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [records, setRecords] = useState<AuditRecordView[]>([]);
   const [check, setCheck] = useState<string | null>(null);
+  const [report, setReport] = useState<IncidentReport | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const closed = incidents.some((i) => i.runId === selected);
 
   const rows = [
     ...(s && !s.terminal
@@ -30,8 +36,52 @@ export function IncidentsPage(props: { store: MissionStore }) {
   const open = async (runId: string) => {
     setSelected(runId);
     setCheck(null);
-    const res = await fetch(api.exportUrl(runId, "json"));
-    setRecords(res.ok ? ((await res.json()) as AuditRecordView[]) : []);
+    setReport(null);
+    setReportError(null);
+    setRecords(await api.auditRecords<AuditRecordView[]>(runId).catch(() => []));
+  };
+  const loadReport = async () => {
+    if (!selected) return;
+    setReportBusy(true);
+    setReportError(null);
+    try {
+      setReport(await api.report(selected));
+    } catch (e) {
+      setReportError((e as Error).message);
+    } finally {
+      setReportBusy(false);
+    }
+  };
+  const saveReport = () => {
+    if (!report) return;
+    const f = report.facts;
+    const md = [
+      `# Incident report ${f.incidentId} (${f.runId})`,
+      "",
+      `${f.title}: ${f.outcome} at T+${f.closedAtS} s. Audit head \`${f.auditHead}\`.`,
+      "",
+      `## Narrative (${report.narrative.source === "LIVE" ? `AI, ${report.narrative.model}` : "rule-based"})`,
+      "",
+      report.narrative.narrative,
+      ...(report.narrative.lessons.length
+        ? ["", "## Lessons", "", ...report.narrative.lessons.map((l) => `- ${l}`)]
+        : []),
+      "",
+      "## Timeline (from the audit log)",
+      "",
+      ...f.timeline.map((e) => `- T+${e.t} s: ${e.text}`),
+      "",
+      "## Security warnings",
+      "",
+      ...(f.security.length ? f.security.map((e) => `- T+${e.t} s: ${e.text}`) : ["- none"]),
+      "",
+    ].join("\n");
+    const url = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${f.runId}-report.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
   const reverify = async () => {
     const r = await verifyChain(records);
@@ -44,7 +94,7 @@ export function IncidentsPage(props: { store: MissionStore }) {
 
   return (
     <div className="page-grid">
-      <Card title="Incidents" hint="Runs since the gateway started" className="wide">
+      <Card title="Incidents" hint="Closed runs are kept in the gateway database" className="wide">
         {rows.length ? (
           <table className="table">
             <thead>
@@ -82,8 +132,13 @@ export function IncidentsPage(props: { store: MissionStore }) {
                   <td>{r.responseTimeS === null ? "—" : `${r.responseTimeS} s`}</td>
                   <td className="mono">{r.auditHead.slice(0, 12)}…</td>
                   <td onClick={(e) => e.stopPropagation()}>
-                    <a href={api.exportUrl(r.runId, "json")}>JSON</a> ·{" "}
-                    <a href={api.exportUrl(r.runId, "csv")}>CSV</a>
+                    <button className="link" onClick={() => void api.download(r.runId, "json")}>
+                      JSON
+                    </button>{" "}
+                    ·{" "}
+                    <button className="link" onClick={() => void api.download(r.runId, "csv")}>
+                      CSV
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -91,6 +146,53 @@ export function IncidentsPage(props: { store: MissionStore }) {
           </table>
         ) : (
           <Empty>No incidents yet.</Empty>
+        )}
+      </Card>
+
+      <Card
+        title="Post-incident report"
+        hint="Facts from the audit log; narrative from the advisor (labelled)"
+        className="wide"
+        right={
+          report ? (
+            <button className="ghost" onClick={saveReport}>
+              Download .md
+            </button>
+          ) : (
+            closed && (
+              <button className="ghost" disabled={reportBusy} onClick={loadReport}>
+                {reportBusy ? "Writing…" : "Generate report"}
+              </button>
+            )
+          )
+        }
+      >
+        {reportError && <p className="error">{reportError}</p>}
+        {report ? (
+          <div className="report">
+            <p>
+              <SourceBadge meta={report.narrative} />{" "}
+              <span className="muted small">
+                {report.facts.events} events · commands {report.facts.commands.accepted} accepted /{" "}
+                {report.facts.commands.rejected} rejected · security warnings{" "}
+                {report.facts.security.length}
+              </span>
+            </p>
+            <p>{report.narrative.narrative}</p>
+            {report.narrative.lessons.length > 0 && (
+              <ul className="advice-why">
+                {report.narrative.lessons.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : (
+          <Empty>
+            {closed
+              ? "Generate a report for the selected incident."
+              : "Select a closed incident to write its report."}
+          </Empty>
         )}
       </Card>
 

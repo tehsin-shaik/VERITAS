@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
-import type { MissionEvent, MissionSnapshot, ServerMessage } from "@edr/protocol";
+import type { AiAdvice, MissionEvent, MissionSnapshot, ServerMessage } from "@edr/protocol";
 import { MissionEngine } from "@edr/core";
+import { adviceEventData, adviseOnScene, type AiAdvisor } from "./ai/index.js";
 import { presetScenario, type Preset } from "./presets.js";
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -10,6 +11,8 @@ export interface SessionOptions {
   speed?: number | undefined;
   handsFree?: boolean | undefined;
   defenses?: boolean | undefined;
+  /** Asked for on-scene advice when the engine posts its recommendation. Never awaited by the engine. */
+  advisor?: AiAdvisor | undefined;
 }
 
 /** One live mission: steps the engine on a wall-clock timer and fans out events. */
@@ -18,8 +21,12 @@ export class MissionSession {
   readonly engine: MissionEngine;
   readonly speed: number;
   readonly handsFree: boolean;
+  advice: AiAdvice | null = null;
+  private readonly advisor: AiAdvisor | null;
   private timer: NodeJS.Timeout | null = null;
   private sent = 0;
+  private advising = false;
+  private disposed = false;
 
   constructor(
     readonly preset: Preset,
@@ -29,6 +36,7 @@ export class MissionSession {
   ) {
     this.speed = options.speed ?? 1;
     this.handsFree = options.handsFree ?? false;
+    this.advisor = options.advisor ?? null;
     this.engine = new MissionEngine(presetScenario(preset), {
       autoApprove: this.handsFree,
       defenses: options.defenses ?? true,
@@ -45,6 +53,34 @@ export class MissionSession {
     this.timer = null;
   }
 
+  /** Stop and drop late advice; used when another mission replaces this one. */
+  dispose(): void {
+    this.disposed = true;
+    this.stop();
+  }
+
+  /**
+   * Runs the advisor in the background. The engine keeps stepping meanwhile; the result is
+   * logged to the audit chain (while the mission is open) and broadcast to clients.
+   */
+  async requestAdvice(): Promise<AiAdvice | null> {
+    if (!this.advisor || this.advising) return null;
+    this.advising = true;
+    try {
+      const advice = await adviseOnScene(this.advisor, this.engine, this.runId);
+      if (this.disposed) return null;
+      this.advice = advice;
+      if (this.timer) {
+        const who = advice.source === "LIVE" ? "AI" : "Rule-based";
+        this.engine.recordAdvice(`${who} advice: ${advice.summary}`, adviceEventData(advice));
+      }
+      this.broadcast({ type: "advice", advice });
+      return advice;
+    } finally {
+      this.advising = false;
+    }
+  }
+
   tick(): void {
     this.engine.step();
     if (!this.engine.machine.terminal && this.engine.t >= this.engine.scenario.maxDurationS) {
@@ -57,7 +93,9 @@ export class MissionSession {
   flush(): void {
     const events = this.engine.events;
     for (; this.sent < events.length; this.sent++) {
-      this.broadcast({ type: "event", event: events[this.sent]! });
+      const event = events[this.sent]!;
+      this.broadcast({ type: "event", event });
+      if (event.type === "RECOMMENDATION") void this.requestAdvice();
     }
     this.broadcast({ type: "frame", snapshot: this.snapshot() });
     if (this.engine.machine.terminal && this.timer) {
@@ -120,6 +158,7 @@ export class MissionSession {
         gnss: d.lastFrame ? v1(d.lastFrame.gnss) : null,
         gnssIsolated: d.gnssIsolated,
         home: d.spec.home,
+        route: e.plannedRoute(d.spec.id).map(v1),
       })),
       ranking: e.dispatchRanking.map((x) => ({ ...x, score: r1(x.score), etaS: r1(x.etaS) })),
       security: {

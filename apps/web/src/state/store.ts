@@ -1,5 +1,11 @@
 import { useEffect, useReducer } from "react";
-import type { IncidentSummary, MissionEvent, MissionSnapshot, ServerMessage } from "@edr/protocol";
+import type {
+  AiAdvice,
+  IncidentSummary,
+  MissionEvent,
+  MissionSnapshot,
+  ServerMessage,
+} from "@edr/protocol";
 import { api } from "../lib/api.js";
 
 /** Everything the UI shows comes from the gateway's event stream; the browser keeps no other truth. */
@@ -12,6 +18,8 @@ export interface MissionStore {
   trails: Record<string, [number, number, number][]>;
   /** Sensor readings over time (t, value), sampled from frames, for trend lines. */
   sensorHistory: Record<string, [number, number][]>;
+  /** Latest on-scene advice for the current run (AI or rule-based, labelled by source). */
+  advice: AiAdvice | null;
 }
 
 type Action =
@@ -26,6 +34,7 @@ export const initialStore: MissionStore = {
   incidents: [],
   trails: {},
   sensorHistory: {},
+  advice: null,
 };
 
 function appendTrails(
@@ -71,8 +80,12 @@ export function reduce(s: MissionStore, a: Action): MissionStore {
         events: a.events,
         trails: sameRun ? s.trails : {},
         sensorHistory: sameRun ? s.sensorHistory : {},
+        advice: a.advice ?? (sameRun ? s.advice : null),
       };
     }
+    case "advice":
+      if (s.snapshot && a.advice.runId !== s.snapshot.runId) return s;
+      return { ...s, advice: a.advice };
     case "event":
       if (s.events.at(-1)?.seq !== undefined && a.event.seq <= s.events.at(-1)!.seq) return s;
       return { ...s, events: [...s.events, a.event] };
@@ -97,21 +110,34 @@ export function useMissionStore(): MissionStore {
     let ws: WebSocket | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
-    const connect = () => {
+    const again = () => {
+      if (!stopped) retry = setTimeout(() => void connect(), 1000);
+    };
+    /** The stream needs a single-use ticket, fetched with the session token. */
+    const connect = async () => {
+      let ticket: string;
+      try {
+        ticket = (await api.eventsTicket()).ticket;
+      } catch {
+        return again();
+      }
+      if (stopped) return;
       const proto = location.protocol === "https:" ? "wss" : "ws";
-      ws = new WebSocket(`${proto}://${location.host}/api/events`);
-      ws.onopen = () => dispatch({ type: "connected", value: true });
+      ws = new WebSocket(`${proto}://${location.host}/api/events?ticket=${ticket}`);
+      ws.onopen = () => {
+        dispatch({ type: "connected", value: true });
+        api.incidents().then(
+          (list) => dispatch({ type: "incidents", list }),
+          () => undefined,
+        );
+      };
       ws.onmessage = (m) => dispatch(JSON.parse(m.data as string) as ServerMessage);
       ws.onclose = () => {
         dispatch({ type: "connected", value: false });
-        if (!stopped) retry = setTimeout(connect, 1000);
+        again();
       };
     };
-    connect();
-    api.incidents().then(
-      (list) => dispatch({ type: "incidents", list }),
-      () => undefined,
-    );
+    void connect();
     return () => {
       stopped = true;
       clearTimeout(retry);

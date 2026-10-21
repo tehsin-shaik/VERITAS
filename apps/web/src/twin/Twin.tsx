@@ -2,9 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { Sky } from "three/examples/jsm/objects/Sky.js";
+import { Line2 } from "three/examples/jsm/lines/Line2.js";
+import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import type { DroneView, MissionSnapshot } from "@edr/protocol";
 import type { MissionStore } from "../state/store.js";
-import { buildSite, makeDrone, ring, type DroneMesh } from "./scene.js";
+import { buildSite, disposeTree, glow, makeDrone, ring, type DroneMesh } from "./scene.js";
 import { fmtT } from "../lib/mission.js";
 
 /** Sim frame is x east, y north, z up; three.js is y up. */
@@ -18,6 +28,15 @@ function label(cls: string): CSS2DObject {
   return new CSS2DObject(el);
 }
 /** CSS2D labels live in the DOM; removing their parent from the scene does not remove them. */
+/** Wide lines (WebGL draws plain lines 1 px wide). Old geometry is disposed on every update. */
+function setLine(line: Line2, pts: THREE.Vector3[]) {
+  const g = new LineGeometry();
+  g.setPositions(pts.flatMap((p) => [p.x, p.y, p.z]));
+  line.geometry.dispose();
+  line.geometry = g;
+  line.computeLineDistances();
+}
+
 function dropLabels(o: THREE.Object3D) {
   o.traverse((c) => {
     if (c instanceof CSS2DObject) c.element.remove();
@@ -37,12 +56,45 @@ function droneActivity(d: DroneView, s: MissionSnapshot): string {
   return s.terminal ? "RETURNING" : "EN ROUTE";
 }
 
+/** Film-style grade applied after tone mapping: muted colour, cool shadows, warm highlights, vignette. */
+const GradeShader = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: `varying vec2 vUv;
+void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform sampler2D tDiffuse;
+varying vec2 vUv;
+void main() {
+  vec4 c = texture2D(tDiffuse, vUv);
+  float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+  vec3 col = mix(vec3(l), c.rgb, 0.75);
+  col *= mix(vec3(0.88, 0.98, 1.06), vec3(1.04, 1.0, 0.93), smoothstep(0.15, 0.75, l));
+  col = (col - 0.5) * 1.18 + 0.5;
+  float v = smoothstep(0.95, 0.35, length(vUv - 0.5) * 1.3);
+  col *= mix(0.45, 1.0, v);
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), c.a);
+}`,
+};
+
+/** The physical sky is far brighter than the lit site; scale it so it stays under the bloom threshold. */
+function dimmed(sky: Sky): Sky {
+  sky.material.fragmentShader = sky.material.fragmentShader.replace(
+    "gl_FragColor = vec4( retColor, 1.0 );",
+    "gl_FragColor = vec4( retColor * 0.55, 1.0 );",
+  );
+  return sky;
+}
+
 export function Twin(props: { store: MissionStore; tracked: string | null }) {
   const host = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<CameraMode>("AUTO");
   const [resetTick, setResetTick] = useState(0);
-  const latest = useRef({ ...props, mode, resetTick });
-  latest.current = { ...props, mode, resetTick };
+  const [quality, setQuality] = useState<"HIGH" | "FAST">(() =>
+    typeof localStorage !== "undefined" && localStorage.getItem("edr.twin.quality") === "FAST"
+      ? "FAST"
+      : "HIGH",
+  );
+  const latest = useRef({ ...props, mode, resetTick, quality });
+  latest.current = { ...props, mode, resetTick, quality };
   const modeRef = useRef(setMode);
   modeRef.current = setMode;
 
@@ -50,14 +102,50 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
     const el = host.current!;
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.68;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     el.appendChild(renderer.domElement);
+    // Software renderers (no GPU) cannot keep up with bloom and soft shadows.
+    const gl = renderer.getContext();
+    const gpuInfo = gl.getExtension("WEBGL_debug_renderer_info");
+    const gpu = gpuInfo ? String(gl.getParameter(gpuInfo.UNMASKED_RENDERER_WEBGL)) : "";
+    if (/swiftshader|llvmpipe|software/i.test(gpu) && !localStorage.getItem("edr.twin.quality")) {
+      setQuality("FAST");
+    }
     const labels = new CSS2DRenderer();
     labels.domElement.className = "twin-labels";
     el.appendChild(labels.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color("#050b16");
-    scene.fog = new THREE.Fog("#050b16", 500, 1300);
+    // Mid-afternoon sun: crisp shadows, cool sky fill, neutral haze.
+    const sunDir = new THREE.Vector3().setFromSphericalCoords(
+      1,
+      THREE.MathUtils.degToRad(90 - 48),
+      THREE.MathUtils.degToRad(215),
+    );
+    const sky = dimmed(new Sky());
+    sky.scale.setScalar(3000);
+    sky.material.uniforms["turbidity"]!.value = 2;
+    sky.material.uniforms["rayleigh"]!.value = 1.2;
+    sky.material.uniforms["mieCoefficient"]!.value = 0.002;
+    sky.material.uniforms["mieDirectionalG"]!.value = 0.8;
+    sky.material.uniforms["sunPosition"]!.value.copy(sunDir);
+    scene.add(sky);
+    const haze = new THREE.Color("#aeb3b6");
+    scene.fog = new THREE.FogExp2(haze, 0.00035);
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    const envSky = dimmed(new Sky());
+    envSky.scale.setScalar(1000);
+    for (const [n, v] of Object.entries(sky.material.uniforms))
+      envSky.material.uniforms[n]!.value = v.value;
+    envScene.add(envSky);
+    const envMap = pmrem.fromScene(envScene).texture;
+    disposeTree(envScene);
+    scene.environment = envMap;
+    scene.environmentIntensity = 0.45;
     const camera = new THREE.PerspectiveCamera(42, 1, 1, 4000);
     camera.position.set(40, 170, 120);
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -66,10 +154,33 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
     controls.addEventListener("start", () => {
       if (latest.current.mode === "AUTO") modeRef.current("ORBIT");
     });
-    scene.add(new THREE.HemisphereLight("#bcd7ff", "#0b1220", 0.9));
-    const moon = new THREE.DirectionalLight("#dbe7ff", 1.1);
-    moon.position.set(-200, 400, 150);
-    scene.add(moon);
+    scene.add(new THREE.HemisphereLight("#cfe3ff", "#5b5348", 0.35));
+    const sun = new THREE.DirectionalLight("#fff1e0", 3.8);
+    sun.position.copy(sunDir).multiplyScalar(600);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(4096, 4096);
+    Object.assign(sun.shadow.camera, {
+      left: -420,
+      right: 420,
+      top: 420,
+      bottom: -420,
+      near: 10,
+      far: 1400,
+    });
+    sun.shadow.bias = -0.0002;
+    sun.shadow.normalBias = 0.4;
+    scene.add(sun, sun.target);
+
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const ao = new GTAOPass(scene, camera, 1, 1);
+    ao.updateGtaoMaterial({ radius: 6, distanceExponent: 1.5, thickness: 4, scale: 1.2 });
+    ao.blendIntensity = 1.1;
+    composer.addPass(ao);
+    const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.3, 0.3, 1.0);
+    composer.addPass(bloom);
+    composer.addPass(new OutputPass());
+    composer.addPass(new ShaderPass(GradeShader));
 
     let siteKey = "";
     let lastReset = 0;
@@ -77,8 +188,19 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
     scene.add(dynamic);
     let site: THREE.Group | null = null;
     const drones = new Map<string, { mesh: DroneMesh; tag: CSS2DObject }>();
-    const trails = new Map<string, THREE.Line>();
+    const trails = new Map<string, Line2>();
+    const plans = new Map<string, Line2>();
+    const trailMat = new LineMaterial({ color: glow("#38bdf8", 1.6), linewidth: 3 });
+    const planMat = new LineMaterial({
+      color: glow("#7dd3fc", 1.3),
+      linewidth: 2,
+      dashed: true,
+      dashSize: 6,
+      gapSize: 5,
+    });
+    let linesAt = -1;
     const hazard = ring(1, "#f87171", 0.9);
+    (hazard.material as THREE.MeshBasicMaterial).color = glow("#f87171", 2.5);
     const exclusion = ring(1, "#f87171", 0.22, true);
     const assetTag = label("lbl-asset");
     const exclusionTag = label("lbl-crit");
@@ -114,12 +236,21 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
     const resize = () => {
       const w = el.clientWidth;
       const h = el.clientHeight;
+      // Fast mode renders at 1x: software renderers are bound by pixel count.
+      renderer.setPixelRatio(
+        latest.current.quality === "HIGH" ? Math.min(window.devicePixelRatio, 2) : 1,
+      );
       renderer.setSize(w, h);
+      composer.setPixelRatio(renderer.getPixelRatio());
+      composer.setSize(w, h);
+      trailMat.resolution.set(w, h);
+      planMat.resolution.set(w, h);
       labels.setSize(w, h);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
     };
     const ro = new ResizeObserver(resize);
+    let wasHigh = latest.current.quality === "HIGH";
     ro.observe(el);
     resize();
 
@@ -138,16 +269,24 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
         if (site) {
           dropLabels(site);
           scene.remove(site);
+          disposeTree(site);
         }
         for (const d of drones.values()) {
           dropLabels(d.mesh.group);
           dynamic.remove(d.mesh.group);
         }
-        for (const l of trails.values()) dynamic.remove(l);
+        for (const l of [...trails.values(), ...plans.values()]) dynamic.remove(l);
         drones.clear();
         trails.clear();
+        plans.clear();
+        linesAt = -1;
         site = buildSite(s, label);
         scene.add(site);
+        if (s) {
+          const p = toThree(s.incident.position);
+          sun.position.copy(sunDir).multiplyScalar(600).add(p);
+          sun.target.position.copy(p);
+        }
       }
       if (s) {
         const inc = toThree(s.incident.position);
@@ -189,21 +328,34 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
           setText(m.tag, `${d.id} · ${droneActivity(d, s)}`);
           m.tag.element.dataset.tone =
             d.status === "QUARANTINED" ? "crit" : d.id === s.assignedId ? "info" : "muted";
-          const pts = store.trails[d.id];
-          if (pts && pts.length > 1) {
-            let line = trails.get(d.id);
-            if (!line) {
-              line = new THREE.Line(
-                new THREE.BufferGeometry(),
-                new THREE.LineBasicMaterial({ color: "#38bdf8", transparent: true, opacity: 0.7 }),
-              );
-              trails.set(d.id, line);
-              dynamic.add(line);
+          if (s.t !== linesAt) {
+            let trail = trails.get(d.id);
+            if (!trail) {
+              trail = new Line2(new LineGeometry(), trailMat);
+              trails.set(d.id, trail);
+              dynamic.add(trail);
             }
-            line.geometry.setFromPoints(pts.map(([x, y, z]) => toThree({ x, y, z })));
+            const pts = store.trails[d.id] ?? [];
+            trail.visible = pts.length > 0;
+            if (trail.visible) {
+              setLine(trail, [
+                toThree(d.home),
+                ...pts.map(([x, y, z]) => toThree({ x, y, z })),
+                toThree(d.pos),
+              ]);
+            }
+            let plan = plans.get(d.id);
+            if (!plan) {
+              plan = new Line2(new LineGeometry(), planMat);
+              plans.set(d.id, plan);
+              dynamic.add(plan);
+            }
+            plan.visible = d.route.length > 0;
+            if (plan.visible) setLine(plan, [toThree(d.pos), ...d.route.map(toThree)]);
           }
         }
 
+        linesAt = s.t;
         const a = s.drones.find((d) => d.id === s.assignedId);
         navTag.visible = Boolean(a?.airborne);
         if (a) {
@@ -253,7 +405,7 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
         if (mode === "AUTO") {
           focus.copy(follow ? follow.mesh.group.position : inc).lerp(inc, 0.5);
           const ang = time * 0.05;
-          desired.set(focus.x - Math.cos(ang) * 220, 170, focus.z + Math.sin(ang) * 220);
+          desired.set(focus.x - Math.cos(ang) * 150, 110, focus.z + Math.sin(ang) * 150);
           camera.position.lerp(desired, 0.02);
           controls.target.lerp(focus, 0.05);
         } else if (mode === "FOLLOW" && follow) {
@@ -268,7 +420,17 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
         }
       }
       controls.update();
-      renderer.render(scene, camera);
+      const high = latest.current.quality === "HIGH";
+      if (high !== wasHigh) {
+        wasHigh = high;
+        resize();
+      }
+      if (sun.castShadow !== high) sun.castShadow = high;
+      // The scattering sky is costly per pixel; Fast mode uses a flat haze colour.
+      sky.visible = high;
+      scene.background = high ? null : haze;
+      if (high) composer.render();
+      else renderer.render(scene, camera);
       labels.render(scene, camera);
     };
     frame();
@@ -276,7 +438,13 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
       cancelAnimationFrame(raf);
       ro.disconnect();
       controls.dispose();
+      for (const p of composer.passes) p.dispose();
+      composer.dispose();
+      disposeTree(scene);
+      envMap.dispose();
+      pmrem.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
       el.replaceChildren();
     };
   }, []);
@@ -300,12 +468,25 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
           <button title="Reset view" onClick={() => setResetTick((t) => t + 1)}>
             ⟲
           </button>
+          <button
+            title="Graphics: high quality (glow, soft shadows) or fast"
+            onClick={() => {
+              const next = quality === "HIGH" ? "FAST" : "HIGH";
+              localStorage.setItem("edr.twin.quality", next);
+              setQuality(next);
+            }}
+          >
+            {quality === "HIGH" ? "HQ" : "Fast"}
+          </button>
         </div>
       </div>
       {mode === "ORBIT" && <div className="twin-note">Manual camera · press Auto to resume</div>}
       <div className="twin-legend">
         <span>
-          <i className="lg route" /> Flight trail
+          <i className="lg route" /> Route flown
+        </span>
+        <span>
+          <i className="lg plan" /> Planned route (station, then return to base)
         </span>
         <span>
           <i className="lg hazard" /> Hazard / exclusion zone

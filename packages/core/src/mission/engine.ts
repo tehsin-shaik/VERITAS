@@ -17,7 +17,8 @@ import { KeyRing, keyPairFromSeed, type KeyPair } from "../commands/keys.js";
 import { signCommand } from "../commands/sign.js";
 import { signTelemetry, TelemetryVerifier } from "../commands/telemetry-auth.js";
 import { CommandVerifier } from "../commands/verifier.js";
-import { evaluatePolicy } from "../policy/policy.js";
+import { evaluatePolicy, type PolicyContext, type PolicyResult } from "../policy/policy.js";
+import { canIssue } from "../policy/roles.js";
 import { GnssMonitor, type Finding, type FindingKind } from "../detectors/gnss.js";
 import { TRUST_THRESHOLDS, TrustScore } from "../trust/trust.js";
 import { SimClock } from "./clock.js";
@@ -323,20 +324,11 @@ export class MissionEngine {
   submitCommand(envelope: unknown): Verification {
     const droneId = (envelope as { droneId?: unknown } | null)?.droneId;
     const drone = typeof droneId === "string" ? this.drones.get(droneId) : undefined;
-    const inc = this.scenario.incident;
     const verification = this.verifier.verify(envelope, {
       nowMs: this.nowMs,
       policy: (cmd) =>
         drone
-          ? evaluatePolicy(cmd, {
-              missionState: this.state,
-              capabilities: drone.spec.capabilities,
-              trust: drone.trust,
-              waterL: drone.waterL,
-              altitudeM: drone.body.pos.z,
-              distanceToIncidentM: dist(drone.body.pos, inc.position),
-              incidentEnergized: inc.energized,
-            })
+          ? evaluatePolicy(cmd, this.policyContext(drone))
           : { ok: false, reason: `unknown drone ${String(droneId)}` },
     });
     const checks = verification.checks.map((c) => ({
@@ -365,6 +357,45 @@ export class MissionEngine {
       );
     }
     return verification;
+  }
+
+  private policyContext(drone: DroneState): PolicyContext {
+    const inc = this.scenario.incident;
+    return {
+      missionState: this.state,
+      capabilities: drone.spec.capabilities,
+      trust: drone.trust,
+      waterL: drone.waterL,
+      altitudeM: drone.body.pos.z,
+      distanceToIncidentM: dist(drone.body.pos, inc.position),
+      incidentEnergized: inc.energized,
+    };
+  }
+
+  /**
+   * Safety policy for a command that is only being proposed (e.g. by an AI advisor).
+   * Nothing is signed or sent; the result is for display next to the suggestion.
+   */
+  previewPolicy(
+    type: CommandType,
+    params: CommandParams,
+    droneId: string | null = this.assignedId,
+  ): PolicyResult {
+    const drone = droneId ? this.drones.get(droneId) : undefined;
+    if (!drone) return { ok: false, reason: "no responder assigned" };
+    if (!canIssue("INCIDENT_COMMANDER", type)) {
+      return { ok: false, reason: `${type} cannot be issued by the incident commander` };
+    }
+    return evaluatePolicy({ type, params }, this.policyContext(drone));
+  }
+
+  /**
+   * Log advisory output (AI or rule-based) so the audit chain shows what the operator saw.
+   * Advisory events never change mission state; nothing is logged once the mission is closed.
+   */
+  recordAdvice(text: string, data: { [key: string]: JsonValue }): MissionEvent | null {
+    if (this.machine.terminal) return null;
+    return this.emit("ANALYSIS", "INFO", "AI_ADVICE", text, data);
   }
 
   private get nowMs(): number {
@@ -453,6 +484,18 @@ export class MissionEngine {
   /** Position the flight controller believes the drone is at. */
   protected navEstimate(drone: DroneState): Vec3 {
     return drone.nav;
+  }
+
+  /**
+   * Waypoints still ahead of a drone: its station at the incident, then the return to its pad.
+   * Empty when the drone has no task.
+   */
+  plannedRoute(droneId: string): Vec3[] {
+    const drone = this.drones.get(droneId);
+    if (!drone || !this.flightTarget(drone)) return [];
+    const station = this.standoffPoint(drone);
+    const home = drone.spec.home;
+    return [station, vec(home.x, home.y, drone.spec.cruiseAltM), home];
   }
 
   protected flightTarget(drone: DroneState): Vec3 | null {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import type { OperatorView } from "@edr/protocol";
 import type { MissionStore } from "../state/store.js";
 import { Card, Badge, Meter, Empty } from "../components/ui.js";
@@ -7,7 +7,7 @@ import { Stepper } from "../components/Stepper.js";
 import { Checks } from "../components/Checks.js";
 import { DroneFeed } from "../components/DroneFeed.js";
 import { Spark } from "../components/Spark.js";
-import { Twin } from "../twin/Twin.js";
+import { AdviceBlock, AskPanel } from "../components/Advice.js";
 import { api } from "../lib/api.js";
 import {
   assignedDrone,
@@ -17,6 +17,9 @@ import {
   navSource,
   trustTone,
 } from "../lib/mission.js";
+
+/** three.js is most of the bundle; load it only when the twin is shown. */
+const Twin = lazy(() => import("../twin/Twin.js").then((m) => ({ default: m.Twin })));
 
 const SEVERITY_TONE: Record<string, "crit" | "warn" | "info"> = {
   CRITICAL: "crit",
@@ -31,7 +34,7 @@ export function CommandPage(props: {
   onTrack: (id: string) => void;
   tracked: string | null;
 }) {
-  const { snapshot: s, events, sensorHistory } = props.store;
+  const { snapshot: s, events, sensorHistory, advice } = props.store;
   const d = assignedDrone(s);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,7 +83,9 @@ export function CommandPage(props: {
           hint={s ? `${s.incident.assetName} · generated site` : "Generated site"}
           className="twin-card"
         >
-          <Twin store={props.store} tracked={props.tracked} />
+          <Suspense fallback={<div className="twin-loading">Loading 3D twin…</div>}>
+            <Twin store={props.store} tracked={props.tracked} />
+          </Suspense>
           <DroneFeed snapshot={s} />
         </Card>
         <div className="stepper-row">
@@ -179,13 +184,22 @@ export function CommandPage(props: {
 
         <Card
           title="Recommendation"
-          hint="Rule-based analysis · requires human authorization"
+          hint={
+            advice?.source === "LIVE"
+              ? "AI-assisted analysis · requires human authorization"
+              : "Rule-based analysis · requires human authorization"
+          }
           className={awaiting ? "attention" : ""}
         >
           {s && recommendation ? (
             <>
               <p className="rec-tag warn">Requires human authorization</p>
               <p className="lead">{recommendation.text}</p>
+              {advice ? (
+                <AdviceBlock advice={advice} />
+              ) : (
+                <p className="muted small">Advisor is analysing; the plan does not wait for it.</p>
+              )}
               <ul className="interlocks">
                 {interlocks.map((i) => (
                   <li key={i.text} className={i.ok ? "ok" : "crit"}>
@@ -222,6 +236,10 @@ export function CommandPage(props: {
           )}
         </Card>
 
+        <Card title="Ask the advisor" hint="Answers come from mission facts; labelled AI or rules">
+          <AskPanel enabled={Boolean(props.operator)} />
+        </Card>
+
         <Card title="Telemetry trust" hint="Can the responder's data be trusted?">
           {d && s ? (
             <>
@@ -241,6 +259,14 @@ export function CommandPage(props: {
                 </dd>
                 <dt>Navigation</dt>
                 <dd>{navSource(d)}</dd>
+                {d.gnssIsolated && (
+                  <>
+                    <dt>Contained</dt>
+                    <dd className="small">
+                      GNSS stays excluded; trust recovers because navigation no longer uses it
+                    </dd>
+                  </>
+                )}
                 <dt>Rejected</dt>
                 <dd>
                   {s.security.commandsRejected} commands · {s.security.telemetryRejected} frames

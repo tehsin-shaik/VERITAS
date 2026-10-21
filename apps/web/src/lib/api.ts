@@ -1,4 +1,7 @@
 import type {
+  AiAdvice,
+  AiAnswer,
+  IncidentReport,
   IncidentSummary,
   MissionEvent,
   MissionSnapshot,
@@ -10,13 +13,35 @@ import type {
 let token: string | null =
   typeof sessionStorage === "undefined" ? null : sessionStorage.getItem("edr.token");
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = {};
+let relogin: Promise<OperatorView> | null = null;
+
+function authHeaders(): Record<string, string> {
+  return token ? { authorization: `Bearer ${token}` } : {};
+}
+
+/** Tokens expire and are lost when the gateway restarts; sign the saved dev account in again once. */
+async function send(
+  method: string,
+  path: string,
+  body?: unknown,
+  retried = false,
+): Promise<Response> {
+  const headers = authHeaders();
   if (body !== undefined) headers["content-type"] = "application/json";
-  if (token) headers.authorization = `Bearer ${token}`;
   const init: RequestInit = { method, headers };
   if (body !== undefined) init.body = JSON.stringify(body);
   const res = await fetch(`/api${path}`, init);
+  const saved = api.savedOperator();
+  if (res.status === 401 && !retried && saved && !path.startsWith("/auth/")) {
+    relogin ??= api.login(saved.id).finally(() => (relogin = null));
+    await relogin;
+    return send(method, path, body, true);
+  }
+  return res;
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await send(method, path, body);
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error(data.error ?? `${res.status}`);
   return data;
@@ -59,5 +84,28 @@ export const api = {
       ...(droneId ? { droneId } : {}),
     }),
   quarantine: (droneId: string) => call<{ ok: boolean }>("POST", `/drones/${droneId}/quarantine`),
-  exportUrl: (runId: string, fmt: "json" | "csv") => `/api/incidents/${runId}/export?fmt=${fmt}`,
+  auditRecords: <T>(runId: string) => call<T>("GET", `/incidents/${runId}/export?fmt=json`),
+  aiStatus: () =>
+    call<{ configured: boolean; model: string | null; timeoutMs: number }>("GET", "/ai/status"),
+  analyze: () => call<AiAdvice>("POST", "/ai/analyze"),
+  ask: (question: string) => call<AiAnswer>("POST", "/ai/chat", { question }),
+  report: (runId: string) => call<IncidentReport>("GET", `/incidents/${runId}/report`),
+  eventsTicket: () => call<{ ticket: string }>("POST", "/events/ticket"),
+  async logout(): Promise<void> {
+    await call<{ ok: boolean }>("POST", "/auth/logout").catch(() => undefined);
+    token = null;
+    sessionStorage.removeItem("edr.token");
+    sessionStorage.removeItem("edr.operator");
+  },
+  /** Exports need the session token, so they are fetched and saved rather than linked. */
+  async download(runId: string, fmt: "json" | "csv"): Promise<void> {
+    const res = await send("GET", `/incidents/${runId}/export?fmt=${fmt}`);
+    if (!res.ok) throw new Error(`export failed (${res.status})`);
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${runId}-audit.${fmt}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
 };

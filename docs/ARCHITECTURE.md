@@ -1,17 +1,39 @@
 # Architecture
 
-> Draft. Update as components are built.
-
 ## Components
 
-- **Web client** (`apps/web`): command, fleet, security, incidents and analytics views, plus the 3D digital twin.
-- **Gateway** (`apps/gateway`): operator approval, server-side command signing, AI gateway, WebSocket events.
-- **Mission core** (`packages/core`): state machine, trust engine, spoof detectors, peer trust and quorum quarantine, task reassignment, safety policy, hash-chained event log.
-- **Simulation** (`sim`): scenarios, attack injectors, and later PX4 SITL with ROS 2.
+- **Web client** (`apps/web`): command, incidents, fleet, security, analytics and system views, plus the 3D digital twin and a synthetic camera/thermal inset.
+- **Gateway** (`apps/gateway`): sessions and roles, server-side command signing, the WebSocket event stream, SQLite storage for closed incidents, and the AI advisor.
+- **Mission core** (`packages/core`): state machine, trust engine, GNSS-spoof detectors, quarantine and task reassignment, safety policy, command and telemetry verification, hash-chained event log.
+- **Protocol** (`packages/protocol`): zod schemas and shared types for scenarios, commands, events, wire messages and AI output.
+- **Simulation** (`sim`): scenarios and attack files; PX4 SITL with ROS 2 later.
 
 ## Data flow
 
-Scenario → simulated drones → telemetry → core (verify identity, check plausibility, cross-check peers) → state and events → gateway → UI.
+Scenario → simulated drones → telemetry → core (verify identity, check plausibility, cross-check sensors) → state and events → gateway → UI.
 Operator approval → gateway signs the command → drone-side verifier → action → event log.
 
-The browser never receives a private key. It holds a bearer token, sends intent (approve, command, quarantine, abort) to the gateway, and renders state only from the WebSocket stream (`hello` with the backlog, then `event` and `frame` messages). The 3D twin and the camera/thermal inset read the same snapshots.
+The browser never receives a private key. It holds a bearer token, sends intent (approve, command, quarantine, abort) to the gateway, and renders state only from the WebSocket stream (`hello` with the backlog, then `event`, `frame`, `advice` and `closed` messages). The stream is opened with a single-use ticket so the token never appears in a URL. The 3D twin and the camera/thermal inset read the same snapshots.
+
+## AI advisor
+
+```text
+RECOMMENDATION event -> gateway builds mission facts -> model (deadline) -> zod schema
+  -> valid: LIVE advice | missing/late/error/invalid: RULES advice from the scenario plan
+  -> policy preview of any suggested command -> AI_ADVICE event in the audit chain -> UI
+```
+
+- Provider-agnostic: any OpenAI-compatible chat-completions endpoint, configured with `EDR_AI_*` variables. The key stays in the gateway.
+- The engine never awaits the advisor. A stuck model cannot stall a mission.
+- A suggestion is evaluated with the same safety policy the drone applies, but it is never signed or sent. Approval always executes the scenario's planned mitigation.
+- Mission facts are sent as JSON and the prompt marks event text as data, not instructions.
+- Rule-based output claims no confidence. The UI labels every output **AI** (with model and latency) or **Rules** (with the fallback reason).
+- Post-incident reports take their facts only from the stored audit log; the model (or the rule-based fallback) writes the narrative.
+
+## Storage
+
+Closed incidents, their full audit chains and generated reports are written to SQLite (`node:sqlite`, no native build step). The live mission stays in memory. Exports read from the database, so a gateway restart keeps the history and the exported chain still ends at the stored audit head.
+
+## Decisions
+
+See `docs/decisions/` (one file per decision).

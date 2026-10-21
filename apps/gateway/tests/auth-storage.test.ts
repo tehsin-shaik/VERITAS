@@ -1,0 +1,133 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ServerMessage } from "@edr/protocol";
+import { afterEach, describe, expect, it } from "vitest";
+import { AiAdvisor } from "../src/ai/index.js";
+import { buildApp } from "../src/app.js";
+
+let app: ReturnType<typeof buildApp>;
+let dir: string | null = null;
+afterEach(async () => {
+  await app?.close();
+  if (dir) rmSync(dir, { recursive: true, force: true });
+  dir = null;
+});
+
+async function login(operatorId: string) {
+  const res = await app.inject({ method: "POST", url: "/api/auth/login", payload: { operatorId } });
+  return { authorization: `Bearer ${res.json().token as string}` };
+}
+
+async function ticket(headers: Record<string, string>) {
+  const res = await app.inject({ method: "POST", url: "/api/events/ticket", headers });
+  return res.json().ticket as string;
+}
+
+describe("access control", () => {
+  it("requires a session for every read except the login screen data", async () => {
+    app = buildApp({ ai: new AiAdvisor(null) });
+    for (const url of ["/api/health", "/api/accounts", "/api/presets"]) {
+      expect((await app.inject(url)).statusCode).toBe(200);
+    }
+    for (const url of [
+      "/api/missions/current",
+      "/api/incidents",
+      "/api/incidents/current/export?fmt=json",
+      "/api/incidents/RUN-X/report",
+      "/api/ai/status",
+    ]) {
+      expect((await app.inject(url)).statusCode).toBe(401);
+    }
+    expect((await app.inject({ method: "POST", url: "/api/events/ticket" })).statusCode).toBe(401);
+  });
+
+  it("accepts the event stream only with a fresh single-use ticket from an allowed origin", async () => {
+    app = buildApp({ ai: new AiAdvisor(null), allowedOrigins: ["http://ui.test"] });
+    const viewer = await login("obs-1");
+    await expect(app.injectWS("/api/events")).rejects.toThrow();
+    await expect(app.injectWS("/api/events?ticket=00")).rejects.toThrow();
+
+    const t = await ticket(viewer);
+    const messages: ServerMessage[] = [];
+    const ws = await app.injectWS(
+      `/api/events?ticket=${t}`,
+      {},
+      { onInit: (s) => s.on("message", (d: Buffer) => messages.push(JSON.parse(d.toString()))) },
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(messages[0]?.type).toBe("hello");
+    ws.terminate();
+    await expect(app.injectWS(`/api/events?ticket=${t}`)).rejects.toThrow();
+
+    await expect(
+      app.injectWS(`/api/events?ticket=${await ticket(viewer)}`, {
+        headers: { origin: "http://evil.test" },
+      }),
+    ).rejects.toThrow();
+    const allowed = await app.injectWS(`/api/events?ticket=${await ticket(viewer)}`, {
+      headers: { origin: "http://ui.test" },
+    });
+    allowed.terminate();
+  });
+
+  it("ends sessions on logout and after the token lifetime", async () => {
+    app = buildApp({ ai: new AiAdvisor(null), tokenTtlMs: 100 });
+    const ic = await login("ic-1");
+    const read = () => app.inject({ url: "/api/missions/current", headers: ic });
+    expect((await read()).statusCode).toBe(200);
+    await new Promise((r) => setTimeout(r, 150));
+    expect((await read()).statusCode).toBe(401);
+
+    const op = await login("op-1");
+    expect(
+      (await app.inject({ method: "POST", url: "/api/auth/logout", headers: op })).json(),
+    ).toEqual({ ok: true });
+    expect((await app.inject({ url: "/api/incidents", headers: op })).statusCode).toBe(401);
+  });
+});
+
+describe("incident storage", { timeout: 40_000 }, () => {
+  it("keeps incidents, audit chains and reports across gateway restarts", async () => {
+    dir = mkdtempSync(join(tmpdir(), "edr-db-"));
+    const dbPath = join(dir, "edr.sqlite");
+    app = buildApp({ ai: new AiAdvisor(null), dbPath });
+    const ic = await login("ic-1");
+    const ws = await app.injectWS(`/api/events?ticket=${await ticket(ic)}`);
+    const messages: ServerMessage[] = [];
+    ws.on("message", (d: Buffer) => messages.push(JSON.parse(d.toString())));
+    await app.inject({
+      method: "POST",
+      url: "/api/missions",
+      headers: ic,
+      payload: { presetId: "fire-clean", speed: 8, handsFree: true },
+    });
+    const end = Date.now() + 30_000;
+    while (!messages.some((m) => m.type === "closed") && Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    ws.terminate();
+    const [incident] = (await app.inject({ url: "/api/incidents", headers: ic })).json();
+    const exportOf = async (h: Record<string, string>) =>
+      (
+        await app.inject({ url: `/api/incidents/${incident.runId}/export?fmt=json`, headers: h })
+      ).json();
+    const before = await exportOf(ic);
+    const report = (
+      await app.inject({ url: `/api/incidents/${incident.runId}/report`, headers: ic })
+    ).json();
+    await app.close();
+
+    app = buildApp({ ai: new AiAdvisor(null), dbPath });
+    const viewer = await login("obs-1");
+    const list = (await app.inject({ url: "/api/incidents", headers: viewer })).json();
+    expect(list).toEqual([incident]);
+    const after = await exportOf(viewer);
+    expect(after).toEqual(before);
+    expect(after.at(-1).hash).toBe(incident.auditHead);
+    const again = (
+      await app.inject({ url: `/api/incidents/${incident.runId}/report`, headers: viewer })
+    ).json();
+    expect(again).toEqual(report);
+  });
+});

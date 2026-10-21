@@ -1,3 +1,4 @@
+import type { AiAdvice } from "./ai.js";
 import type { MissionEvent } from "./events.js";
 import type { Vec3 } from "./geo.js";
 import type { Role } from "./command.js";
@@ -23,6 +24,8 @@ export interface DroneView {
   gnss: Vec3 | null;
   gnssIsolated: boolean;
   home: Vec3;
+  /** Planned waypoints still ahead (station, then return to base); empty without a task. */
+  route: Vec3[];
 }
 
 export interface SensorView {
@@ -102,10 +105,24 @@ export interface IncidentSummary {
   responseTimeS: number | null;
   events: number;
   auditHead: string;
+  /** Responding drone and its state at closure (absent on records stored before these fields). */
+  unitId?: string | null;
+  finalTrust?: number | null;
+  batteryPct?: number | null;
+  /** GNSS spoofing contained, commands rejected and forged-telemetry bursts rejected. */
+  attacksStopped?: number;
+  waterUsedL?: number;
+  adviceSource?: "LIVE" | "RULES" | null;
 }
 
 export type ServerMessage =
-  | { type: "hello"; snapshot: MissionSnapshot | null; events: MissionEvent[] }
+  | {
+      type: "hello";
+      snapshot: MissionSnapshot | null;
+      events: MissionEvent[];
+      advice?: AiAdvice | null;
+    }
+  | { type: "advice"; advice: AiAdvice }
   | { type: "event"; event: MissionEvent }
   | { type: "frame"; snapshot: MissionSnapshot }
   | { type: "closed"; incident: IncidentSummary };

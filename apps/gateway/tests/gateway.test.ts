@@ -10,6 +10,25 @@ async function login(operatorId: string) {
   return { authorization: `Bearer ${res.json().token as string}` };
 }
 
+const readers = new WeakMap<object, Record<string, string>>();
+async function reader() {
+  let h = readers.get(app);
+  if (!h) {
+    h = await login("obs-1");
+    readers.set(app, h);
+  }
+  return h;
+}
+
+async function eventsUrl() {
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/events/ticket",
+    headers: await reader(),
+  });
+  return `/api/events?ticket=${res.json().ticket as string}`;
+}
+
 async function waitFor(pred: () => Promise<boolean>, ms = 15000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -20,7 +39,8 @@ async function waitFor(pred: () => Promise<boolean>, ms = 15000) {
 }
 
 const state = async () =>
-  (await app.inject("/api/missions/current")).json().snapshot?.state as string;
+  (await app.inject({ url: "/api/missions/current", headers: await reader() })).json().snapshot
+    ?.state as string;
 
 describe("gateway", { timeout: 40_000 }, () => {
   it("rejects unknown accounts and anonymous mission control", async () => {
@@ -55,7 +75,7 @@ describe("gateway", { timeout: 40_000 }, () => {
     app = buildApp();
     const ic = await login("ic-1");
     const op = await login("op-1");
-    const ws = await app.injectWS("/api/events");
+    const ws = await app.injectWS(await eventsUrl());
     const messages: ServerMessage[] = [];
     ws.on("message", (d: Buffer) => messages.push(JSON.parse(d.toString())));
 
@@ -85,14 +105,23 @@ describe("gateway", { timeout: 40_000 }, () => {
     await waitFor(async () => messages.some((m) => m.type === "closed"));
     ws.terminate();
 
-    const incidents = (await app.inject("/api/incidents")).json();
+    const incidents = (await app.inject({ url: "/api/incidents", headers: await reader() })).json();
+    expect(incidents[0]).toMatchObject({
+      unitId: expect.any(String),
+      attacksStopped: expect.any(Number),
+      finalTrust: expect.any(Number),
+    });
     expect(incidents).toHaveLength(1);
     const runId = incidents[0].runId as string;
-    const records = (await app.inject(`/api/incidents/${runId}/export?fmt=json`)).json();
+    const records = (
+      await app.inject({ url: `/api/incidents/${runId}/export?fmt=json`, headers: await reader() })
+    ).json();
     const streamed = messages.filter((m) => m.type === "event").map((m) => m.event);
     expect(records.map((r: { event: unknown }) => r.event)).toEqual(streamed);
     expect(records.at(-1).hash).toBe(incidents[0].auditHead);
-    const csv = (await app.inject(`/api/incidents/${runId}/export?fmt=csv`)).body;
+    const csv = (
+      await app.inject({ url: `/api/incidents/${runId}/export?fmt=csv`, headers: await reader() })
+    ).body;
     expect(csv.split("\n")[0]).toBe("seq,t,kind,severity,type,text,prevHash,hash");
     expect(streamed.some((e) => e.type === "GNSS_ISOLATED" || e.kind === "SECURITY")).toBe(true);
   });
@@ -125,7 +154,9 @@ describe("gateway", { timeout: 40_000 }, () => {
         await app.inject({ method: "POST", url: "/api/drones/ER-03/quarantine", headers: ic })
       ).json(),
     ).toEqual({ ok: true });
-    const snap = (await app.inject("/api/missions/current")).json().snapshot;
+    const snap = (
+      await app.inject({ url: "/api/missions/current", headers: await reader() })
+    ).json().snapshot;
     expect(snap.drones.find((d: { id: string }) => d.id === "ER-03").status).toBe("QUARANTINED");
     const rtb = await app.inject({
       method: "POST",

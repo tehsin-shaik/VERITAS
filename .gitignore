@@ -30,3 +30,8 @@ experiments/results/*
 Thumbs.db
 .vscode/
 .idea/
+
+# local databases
+*.sqlite
+*.sqlite-*
+apps/gateway/data/

@@ -27,6 +27,7 @@ export function App() {
   const [tracked, setTracked] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [securitySeen, setSecuritySeen] = useState(0);
+  const [ai, setAi] = useState<{ configured: boolean; model: string | null } | null>(null);
 
   useEffect(() => {
     api.accounts().then(
@@ -37,6 +38,10 @@ export function App() {
       () => setError("gateway unreachable"),
     );
     api.presets().then(setPresets, () => undefined);
+    const poll = () => api.aiStatus().then(setAi, () => undefined);
+    void poll();
+    const id = setInterval(poll, 15_000);
+    return () => clearInterval(id);
   }, []);
 
   const s = store.snapshot;
@@ -90,6 +95,11 @@ export function App() {
             {store.connected ? "Gateway live" : "Gateway offline"}
           </Badge>
           <Badge tone="muted">Source: simulation</Badge>
+          {ai && (
+            <Badge tone={ai.configured ? "info" : "muted"}>
+              {ai.configured ? `Advisor: ${ai.model}` : "Advisor: rules only"}
+            </Badge>
+          )}
           {s && (
             <Badge tone={ready >= 2 ? "ok" : "warn"}>
               Fleet {ready}/{s.drones.length} ready

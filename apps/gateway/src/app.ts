@@ -1,17 +1,20 @@
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
-import type { IncidentSummary, OperatorView, ServerMessage } from "@edr/protocol";
+import type {
+  AiAnswer,
+  IncidentReport,
+  IncidentSummary,
+  OperatorView,
+  ServerMessage,
+} from "@edr/protocol";
 import { CommandParams, CommandType } from "@edr/protocol";
-import { auditToCsv, auditToJson, type AuditRecord } from "@edr/core";
+import { auditToCsv, auditToJson } from "@edr/core";
 import { z } from "zod";
+import { AiAdvisor, AnswerSchema, buildReport, chatPrompt, ruleAnswer } from "./ai/index.js";
 import { PRESETS } from "./presets.js";
 import { MissionSession } from "./session.js";
 import { ACCOUNTS, Sessions } from "./signing/accounts.js";
-
-interface Archived {
-  summary: IncidentSummary;
-  records: readonly AuditRecord[];
-}
+import { IncidentStore } from "./store/db.js";
 
 const StartBody = z.object({
   presetId: z.string(),
@@ -24,12 +27,35 @@ const CommandBody = z.object({
   params: CommandParams.default({}),
   droneId: z.string().optional(),
 });
+const ChatBody = z.object({ question: z.string().trim().min(1).max(500) });
 
-export function buildApp(options: { logger?: boolean } = {}) {
+function hostOf(origin: string): string | null {
+  try {
+    return new URL(origin).host;
+  } catch {
+    return null;
+  }
+}
+
+export interface AppOptions {
+  logger?: boolean;
+  /** Defaults to the provider configured by EDR_AI_* variables, or rules only. */
+  ai?: AiAdvisor;
+  /** SQLite file for closed incidents; in-memory by default. */
+  dbPath?: string;
+  tokenTtlMs?: number;
+  /** Extra browser origins allowed on the event stream besides the gateway's own host. */
+  allowedOrigins?: readonly string[];
+}
+
+export function buildApp(options: AppOptions = {}) {
   const app = Fastify({ logger: options.logger ?? false });
-  const sessions = new Sessions();
+  const advisor = options.ai ?? AiAdvisor.fromEnv();
+  const sessions = new Sessions(options.tokenTtlMs);
   const clients = new Set<{ send(data: string): void }>();
-  const archive = new Map<string, Archived>();
+  const store = new IncidentStore(options.dbPath);
+  const reports = new Map<string, Promise<IncidentReport>>();
+  const allowedOrigins = new Set(options.allowedOrigins ?? []);
   let current: MissionSession | null = null;
 
   const broadcast = (msg: ServerMessage) => {
@@ -39,6 +65,8 @@ export function buildApp(options: { logger?: boolean } = {}) {
 
   const close = (s: MissionSession) => {
     const r = s.engine.result();
+    const unit = s.snapshot().drones.find((d) => d.id === r.assignedDroneId);
+    const sec = r.security;
     const summary: IncidentSummary = {
       runId: s.runId,
       presetId: s.preset.id,
@@ -49,8 +77,15 @@ export function buildApp(options: { logger?: boolean } = {}) {
       responseTimeS: r.responseTimeS,
       events: r.events.length,
       auditHead: r.auditHead,
+      unitId: r.assignedDroneId,
+      finalTrust: unit ? Math.round(unit.trust) : null,
+      batteryPct: unit ? Math.round(unit.batteryPct) : null,
+      attacksStopped:
+        (sec.detections.length ? 1 : 0) + sec.commandsRejected + (sec.telemetryRejected ? 1 : 0),
+      waterUsedL: r.waterUsedL,
+      adviceSource: s.advice?.source ?? null,
     };
-    archive.set(s.runId, { summary, records: s.engine.audit.records });
+    store.save(summary, s.engine.audit.records);
     broadcast({ type: "closed", incident: summary });
   };
 
@@ -84,6 +119,17 @@ export function buildApp(options: { logger?: boolean } = {}) {
         return res ?? reply.code(401).send({ error: "unknown account" });
       });
 
+      api.post("/auth/logout", async (req, reply) =>
+        sessions.logout(req.headers.authorization)
+          ? { ok: true }
+          : reply.code(401).send({ error: "login required" }),
+      );
+
+      api.post("/events/ticket", async (req, reply) => {
+        const op = operatorOf(req, reply);
+        return op ? { ticket: sessions.ticket(op) } : reply;
+      });
+
       api.post("/missions", async (req, reply) => {
         const op = operatorOf(req, reply);
         if (!op) return reply;
@@ -92,21 +138,23 @@ export function buildApp(options: { logger?: boolean } = {}) {
         const body = StartBody.safeParse(req.body);
         const preset = body.success ? PRESETS.find((p) => p.id === body.data.presetId) : undefined;
         if (!body.success || !preset) return reply.code(400).send({ error: "unknown preset" });
-        current?.stop();
+        current?.dispose();
         current = new MissionSession(preset, broadcast, close, {
           speed: body.data.speed,
           handsFree: body.data.handsFree,
           defenses: body.data.defenses,
+          advisor,
         });
-        broadcast({ type: "hello", snapshot: current.snapshot(), events: [] });
+        broadcast({ type: "hello", snapshot: current.snapshot(), events: [], advice: null });
         current.start();
         return current.snapshot();
       });
 
-      api.get("/missions/current", async () => ({
-        snapshot: current?.snapshot() ?? null,
-        events: current?.events ?? [],
-      }));
+      api.get("/missions/current", async (req, reply) =>
+        operatorOf(req, reply)
+          ? { snapshot: current?.snapshot() ?? null, events: current?.events ?? [] }
+          : reply,
+      );
 
       api.post("/missions/current/approve", async (req, reply) => {
         const op = operatorOf(req, reply);
@@ -159,16 +207,81 @@ export function buildApp(options: { logger?: boolean } = {}) {
           : reply.code(404).send({ error: "unknown or already quarantined drone" });
       });
 
-      api.get("/incidents", async () => [...archive.values()].map((a) => a.summary).reverse());
+      api.get("/ai/status", async (req, reply) =>
+        operatorOf(req, reply)
+          ? {
+              configured: advisor.configured,
+              model: advisor.provider?.model ?? null,
+              timeoutMs: advisor.timeoutMs,
+            }
+          : reply,
+      );
+
+      api.post("/ai/analyze", async (req, reply) => {
+        const op = operatorOf(req, reply);
+        const s = op && live(reply);
+        if (!op || !s) return reply;
+        if (op.role === "VIEWER")
+          return reply.code(403).send({ error: "viewers cannot run analysis" });
+        const advice = await s.requestAdvice();
+        return advice ?? reply.code(409).send({ error: "analysis already running" });
+      });
+
+      api.post("/ai/chat", async (req, reply) => {
+        const op = operatorOf(req, reply);
+        if (!op) return reply;
+        const body = ChatBody.safeParse(req.body);
+        if (!body.success)
+          return reply.code(400).send({ error: "question must be 1-500 characters" });
+        const engine = current?.engine ?? null;
+        const question = body.data.question;
+        const { meta, value } = await advisor.ask(AnswerSchema, chatPrompt(engine, question), () =>
+          ruleAnswer(engine),
+        );
+        return {
+          ...meta,
+          question,
+          answer: value.answer,
+          citedEventSeqs: value.citedEventSeqs,
+        } satisfies AiAnswer;
+      });
+
+      api.get<{ Params: { id: string } }>("/incidents/:id/report", async (req, reply) => {
+        if (!operatorOf(req, reply)) return reply;
+        const id = req.params.id;
+        const summary = store.summary(id);
+        if (!summary) return reply.code(404).send({ error: "unknown incident" });
+        const saved = store.report(id);
+        if (saved) return saved;
+        let pending = reports.get(id);
+        if (!pending) {
+          pending = buildReport(
+            advisor,
+            summary,
+            store.records(id).map((r) => r.event),
+          ).then((r) => {
+            store.saveReport(id, r);
+            return r;
+          });
+          pending.finally(() => reports.delete(id)).catch(() => undefined);
+          reports.set(id, pending);
+        }
+        return pending;
+      });
+
+      api.get("/incidents", async (req, reply) => (operatorOf(req, reply) ? store.list() : reply));
 
       api.get<{ Params: { id: string }; Querystring: { fmt?: string } }>(
         "/incidents/:id/export",
         async (req, reply) => {
+          if (!operatorOf(req, reply)) return reply;
           const id = req.params.id;
           const records =
             id === "current" || id === current?.runId
               ? current?.engine.audit.records
-              : archive.get(id)?.records;
+              : store.summary(id)
+                ? store.records(id)
+                : undefined;
           if (!records) return reply.code(404).send({ error: "unknown incident" });
           const name = id === "current" ? (current?.runId ?? id) : id;
           if (req.query.fmt === "csv") {
@@ -184,21 +297,43 @@ export function buildApp(options: { logger?: boolean } = {}) {
         },
       );
 
-      api.get("/events", { websocket: true }, (socket) => {
-        clients.add(socket);
-        socket.send(
-          JSON.stringify({
-            type: "hello",
-            snapshot: current?.snapshot() ?? null,
-            events: current?.events ?? [],
-          } satisfies ServerMessage),
-        );
-        socket.on("close", () => clients.delete(socket));
-      });
+      api.get<{ Querystring: { ticket?: string } }>(
+        "/events",
+        {
+          websocket: true,
+          preValidation: async (req, reply) => {
+            const origin = req.headers.origin;
+            if (origin) {
+              const host = hostOf(origin);
+              if (host !== req.headers.host && !allowedOrigins.has(origin)) {
+                return reply.code(403).send({ error: "origin not allowed" });
+              }
+            }
+            if (!sessions.redeem(req.query.ticket)) {
+              return reply.code(401).send({ error: "valid event ticket required" });
+            }
+          },
+        },
+        (socket) => {
+          clients.add(socket);
+          socket.send(
+            JSON.stringify({
+              type: "hello",
+              snapshot: current?.snapshot() ?? null,
+              events: current?.events ?? [],
+              advice: current?.advice ?? null,
+            } satisfies ServerMessage),
+          );
+          socket.on("close", () => clients.delete(socket));
+        },
+      );
     },
     { prefix: "/api" },
   );
 
-  app.addHook("onClose", async () => current?.stop());
+  app.addHook("onClose", async () => {
+    current?.dispose();
+    store.close();
+  });
   return app;
 }

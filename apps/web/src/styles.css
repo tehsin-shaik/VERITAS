@@ -309,6 +309,12 @@ main {
   position: relative;
   height: 560px;
 }
+.twin-loading {
+  height: 560px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
 .twin canvas {
   display: block;
   border-radius: 0 0 12px 12px;
@@ -1038,4 +1044,128 @@ button.danger-outline:disabled {
 }
 .feed-foot .mono {
   font-size: 11px;
+}
+
+button.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+}
+button.link:hover {
+  text-decoration: underline;
+}
+
+.advice {
+  border-left: 2px solid var(--line);
+  padding-left: 10px;
+  margin: 8px 0 10px;
+}
+.advice-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.advice-conf {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0;
+}
+.advice-why {
+  margin: 6px 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ask-form {
+  display: flex;
+  gap: 6px;
+}
+.ask-form input {
+  flex: 1;
+  min-width: 0;
+}
+.answer {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 6px;
+}
+.report p {
+  margin: 4px 0 8px;
+}
+
+.lg.plan {
+  background: repeating-linear-gradient(90deg, #7dd3fc 0 4px, transparent 4px 7px);
+}
+
+.analytics {
+  display: grid;
+  gap: 14px;
+}
+.page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+.page-head h1 {
+  margin: 0 0 4px;
+  font-size: 26px;
+}
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.kpi {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.kpi-value {
+  font-size: 24px;
+  font-weight: 600;
+  margin: 4px 0;
+}
+.kpi-value.ok {
+  color: var(--ok);
+}
+.kpi-value.crit {
+  color: var(--crit);
+}
+.kpi-sub {
+  color: var(--muted);
+  font-size: 12px;
+}
+.chart-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+@media (max-width: 900px) {
+  .chart-row {
+    grid-template-columns: 1fr;
+  }
+}
+.chart {
+  width: 100%;
+  height: auto;
+}
+.chart .grid {
+  stroke: var(--line);
+}
+.chart .tick {
+  fill: var(--muted);
+  font-size: 11px;
+}
+.chart.info .bar-fill {
+  fill: #1f6f86;
+}
+.chart.crit .bar-fill {
+  fill: #8b2f3a;
 }

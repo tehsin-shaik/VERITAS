@@ -28,7 +28,10 @@ const ok: PolicyResult = { ok: true };
 const deny = (reason: string): PolicyResult => ({ ok: false, reason });
 
 /** Safety rules applied on the drone, after identity and role checks pass. */
-export function evaluatePolicy(cmd: CommandEnvelope, ctx: PolicyContext): PolicyResult {
+export function evaluatePolicy(
+  cmd: Pick<CommandEnvelope, "type" | "params">,
+  ctx: PolicyContext,
+): PolicyResult {
   const has = (cap: Capability) => ctx.capabilities.includes(cap);
   const actuationGate = (): PolicyResult => {
     if (!ACTUATION_STATES.includes(ctx.missionState)) {

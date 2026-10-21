@@ -1,0 +1,15 @@
+{
+  "id": "chatcmpl-fixture",
+  "object": "chat.completion",
+  "model": "fixture-model",
+  "choices": [
+    {
+      "index": 0,
+      "finish_reason": "stop",
+      "message": {
+        "role": "assistant",
+        "content": "{\"summary\": \"Use full jet to knock the fire down fast.\", \"hazard\": \"HIGH\", \"confidence\": 0.91, \"rationale\": [\"Temperature above alarm\", \"Smoke index above alarm\", \"Energized equipment limits pump level to 2\"], \"suggestedCommand\": {\"type\": \"PUMP_SET\", \"params\": {\"level\": 3}}}"
+      }
+    }
+  ]
+}
