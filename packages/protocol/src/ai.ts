@@ -9,6 +9,7 @@ export const AiFallbackReason = z.enum([
   "NOT_CONFIGURED",
   "TIMEOUT",
   "PROVIDER_ERROR",
+  "RATE_LIMITED",
   "INVALID_OUTPUT",
 ]);
 export type AiFallbackReason = z.infer<typeof AiFallbackReason>;

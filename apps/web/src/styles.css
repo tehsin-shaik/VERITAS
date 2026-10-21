@@ -1,4 +1,7 @@
 :root {
+  color-scheme: dark;
+  --field: #101e33;
+  --field-line: #56739a;
   --bg: #060d18;
   --panel: #0c1626;
   --panel-2: #101e33;
@@ -28,9 +31,44 @@ body {
 }
 button,
 select,
-input {
+input,
+textarea {
   font: inherit;
   color: inherit;
+}
+input:not([type="checkbox"], [type="radio"]),
+select,
+textarea {
+  background: var(--field);
+  color: var(--text);
+  border: 1px solid var(--field-line);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+input:not([type="checkbox"], [type="radio"]):hover:not(:disabled),
+select:hover:not(:disabled),
+textarea:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+input:disabled,
+select:disabled,
+textarea:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+input[type="checkbox"] {
+  accent-color: var(--accent);
 }
 a {
   color: var(--accent);
@@ -90,13 +128,6 @@ a {
   gap: 8px;
   margin-left: auto;
   flex-wrap: wrap;
-}
-.operator select,
-.run-controls select {
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 6px 10px;
 }
 
 .tabs {
@@ -431,11 +462,10 @@ main {
   padding: 0;
   margin: 0;
   gap: 4px;
-  flex-wrap: wrap;
 }
 .stepper li {
-  flex: 1;
-  min-width: 80px;
+  flex: 1 1 0;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -444,6 +474,11 @@ main {
   padding: 6px 8px;
   border-radius: 8px;
   background: var(--panel-2);
+}
+.step-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .step-dot {
   width: 8px;
@@ -657,12 +692,6 @@ main {
   color: var(--muted);
   font-size: 12px;
 }
-.form-row select {
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 6px 10px;
-}
 .stats {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
@@ -830,7 +859,7 @@ main {
   position: absolute;
   left: 12px;
   bottom: 12px;
-  width: 284px;
+  width: 360px;
   background: rgba(6, 13, 24, 0.92);
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -847,11 +876,21 @@ main {
 }
 .feed canvas {
   display: block;
+  width: calc(100% - 4px);
+  height: auto;
   margin: 0 2px;
   border-radius: 4px;
 }
+.feed.big {
+  width: min(560px, calc(100% - 24px));
+}
+.feed-tags {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
 .feed-off {
-  height: 170px;
+  aspect-ratio: 5 / 3;
   display: grid;
   place-items: center;
   color: var(--muted);
@@ -892,7 +931,7 @@ main {
 .fleet-row {
   width: 100%;
   display: grid;
-  grid-template-columns: 10px 48px 1fr 70px 26px 64px;
+  grid-template-columns: 10px minmax(0, 1fr) 70px 26px max-content;
   align-items: center;
   gap: 8px;
   background: none;
@@ -911,7 +950,14 @@ main {
 .fleet-row.tracked {
   border-color: var(--accent);
 }
+.fleet-id {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
 .fleet-name {
+  font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -985,6 +1031,82 @@ button.danger-outline {
 button.danger-outline:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+.head-tags {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pipeline {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+}
+.stage {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  text-align: left;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  position: relative;
+}
+.stage:hover {
+  border-color: var(--muted);
+}
+.stage.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+.stage:not(:nth-child(5n)):not(:last-child)::after {
+  content: "›";
+  position: absolute;
+  right: -9px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+}
+.stage-num {
+  color: var(--muted);
+  font-size: 12px;
+}
+.stage-detail {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.stage-detail ul,
+.fallback {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+.stage-detail p {
+  margin: 6px 0 0;
+}
+.table.props td:first-child {
+  color: var(--muted);
+  white-space: nowrap;
+  width: 150px;
+  padding-right: 16px;
+}
+@media (max-width: 900px) {
+  .pipeline {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .stage::after {
+    display: none;
+  }
+  .stage-detail {
+    grid-template-columns: 1fr;
+  }
 }
 .flow {
   display: grid;

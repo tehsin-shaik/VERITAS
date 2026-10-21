@@ -1,6 +1,12 @@
 import type { AiFallbackReason, AiMeta } from "@edr/protocol";
 import type { z } from "zod";
-import { providerFromEnv, type AiProvider, type Prompt } from "./provider.js";
+import {
+  InvalidGenerationError,
+  providerFromEnv,
+  RateLimitError,
+  type AiProvider,
+  type Prompt,
+} from "./provider.js";
 
 export const DEFAULT_AI_TIMEOUT_MS = 4000;
 
@@ -18,7 +24,14 @@ function parseJson(text: string): unknown {
  * Missing config, timeouts, provider errors and invalid output all fall back to the
  * deterministic rule-based result, so callers always get an answer within the deadline.
  */
+export interface AiCallRecord extends AiMeta {
+  at: string;
+}
+
 export class AiAdvisor {
+  /** The most recent call, for the System tab; holds no prompt or output text. */
+  lastCall: AiCallRecord | null = null;
+
   constructor(
     readonly provider: AiProvider | null,
     readonly timeoutMs: number = DEFAULT_AI_TIMEOUT_MS,
@@ -42,12 +55,16 @@ export class AiAdvisor {
     fallback: () => F,
   ): Promise<{ meta: AiMeta; value: T | F }> {
     const started = performance.now();
-    const meta = (reason: AiFallbackReason | null): AiMeta => ({
-      source: reason ? "RULES" : "LIVE",
-      reason,
-      model: this.provider?.model ?? null,
-      latencyMs: Math.round(performance.now() - started),
-    });
+    const meta = (reason: AiFallbackReason | null): AiMeta => {
+      const m: AiMeta = {
+        source: reason ? "RULES" : "LIVE",
+        reason,
+        model: this.provider?.model ?? null,
+        latencyMs: Math.round(performance.now() - started),
+      };
+      this.lastCall = { ...m, at: new Date().toISOString() };
+      return m;
+    };
     if (!this.provider) return { meta: meta("NOT_CONFIGURED"), value: fallback() };
 
     const controller = new AbortController();
@@ -58,11 +75,14 @@ export class AiAdvisor {
         reject(new DeadlineError());
       }, this.timeoutMs);
     });
-    try {
-      const text = await Promise.race([
-        this.provider.complete(prompt, controller.signal),
-        deadline,
-      ]);
+    const provider = this.provider;
+    const attempt = async (): Promise<T> => {
+      let text: string;
+      try {
+        text = await provider.complete(prompt, controller.signal);
+      } catch (err) {
+        throw err instanceof InvalidGenerationError ? new OutputError() : err;
+      }
       let raw: unknown;
       try {
         raw = parseJson(text);
@@ -71,14 +91,27 @@ export class AiAdvisor {
       }
       const parsed = schema.safeParse(raw);
       if (!parsed.success) throw new OutputError();
-      return { meta: meta(null), value: parsed.data };
+      return parsed.data;
+    };
+    try {
+      // Malformed output is usually a one-off sampling glitch, so retry once within the deadline.
+      const value = await Promise.race([
+        attempt().catch((err: unknown) => {
+          if (err instanceof OutputError) return attempt();
+          throw err;
+        }),
+        deadline,
+      ]);
+      return { meta: meta(null), value };
     } catch (err) {
       const reason: AiFallbackReason =
         err instanceof DeadlineError
           ? "TIMEOUT"
           : err instanceof OutputError
             ? "INVALID_OUTPUT"
-            : "PROVIDER_ERROR";
+            : err instanceof RateLimitError
+              ? "RATE_LIMITED"
+              : "PROVIDER_ERROR";
       return { meta: meta(reason), value: fallback() };
     } finally {
       clearTimeout(timer);

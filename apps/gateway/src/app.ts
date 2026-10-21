@@ -234,6 +234,23 @@ export function buildApp(options: AppOptions = {}) {
           : reply,
       );
 
+      api.get("/system/status", async (req, reply) => {
+        if (!operatorOf(req, reply)) return reply;
+        const ap = options.autopilot;
+        return {
+          ai: {
+            configured: advisor.configured,
+            model: advisor.provider?.model ?? null,
+            endpoint: advisor.provider?.endpoint ?? null,
+            keyConfigured: advisor.provider?.keyConfigured ?? false,
+            timeoutMs: advisor.timeoutMs,
+            lastCall: advisor.lastCall,
+          },
+          px4: ap ? { droneId: ap.droneId, ...ap.link.status() } : null,
+          eventClients: clients.size,
+        };
+      });
+
       api.post("/ai/analyze", async (req, reply) => {
         const op = operatorOf(req, reply);
         const s = op && live(reply);

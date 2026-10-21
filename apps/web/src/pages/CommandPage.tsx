@@ -108,9 +108,11 @@ export function CommandPage(props: {
                       <span
                         className={`dot ${x.status === "QUARANTINED" ? "crit" : x.id === s.assignedId ? "info" : x.status === "MAINTENANCE" ? "muted" : "ok"}`}
                       />
-                      <strong>{x.id}</strong>
-                      <span className="fleet-name">
-                        {x.name} · {x.id === s.assignedId ? "responder" : x.status.toLowerCase()}
+                      <span className="fleet-id">
+                        <strong>{x.id}</strong>
+                        <span className="fleet-name">
+                          {x.name} · {x.id === s.assignedId ? "responder" : x.status.toLowerCase()}
+                        </span>
                       </span>
                       <Meter value={x.batteryPct} tone={x.batteryPct > 45 ? "ok" : "crit"} />
                       <span className="mono">{Math.round(x.batteryPct)}</span>

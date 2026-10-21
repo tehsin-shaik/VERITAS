@@ -15,6 +15,7 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import type { DroneView, MissionSnapshot } from "@edr/protocol";
 import type { MissionStore } from "../state/store.js";
 import { buildSite, disposeTree, glow, makeDrone, ring, type DroneMesh } from "./scene.js";
+import { FEED_H, FEED_W, publishFeed } from "../lib/feed.js";
 import { fmtT } from "../lib/mission.js";
 
 /** Sim frame is x east, y north, z up; three.js is y up. */
@@ -234,7 +235,17 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
       sprayGeo,
       new THREE.PointsMaterial({ color: "#7dd3fc", size: 2.2, transparent: true, opacity: 0.85 }),
     );
-    dynamic.add(spray);
+    // Spray is real water, so it stays visible to the onboard camera; overlays in `dynamic` do not.
+    scene.add(spray);
+
+    // Synthetic onboard camera: a gimbal on the responder, kept pointed at the incident.
+    const droneCam = new THREE.PerspectiveCamera(60, FEED_W / FEED_H, 0.5, 3000);
+    const feedCanvas = document.createElement("canvas");
+    feedCanvas.width = FEED_W;
+    feedCanvas.height = FEED_H;
+    const feedCtx = feedCanvas.getContext("2d");
+    const camDir = new THREE.Vector3();
+    let feedAt = -1;
 
     const resize = () => {
       const w = el.clientWidth;
@@ -445,6 +456,66 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
       }
       controls.target.clamp(siteMin, siteMax);
       controls.update();
+      const responder = s?.assignedId ? drones.get(s.assignedId) : undefined;
+      if (
+        s &&
+        responder &&
+        feedCtx &&
+        time - feedAt > 0.1 &&
+        el.clientWidth >= FEED_W &&
+        el.clientHeight >= FEED_H
+      ) {
+        feedAt = time;
+        const inc = toThree(s.incident.position);
+        const p = responder.mesh.group.position;
+        droneCam.position.set(p.x, Math.max(p.y - 1.2, 1.5), p.z);
+        const aim = inc.clone();
+        if (Math.hypot(aim.x - p.x, aim.z - p.z) < 3) aim.z -= 4;
+        droneCam.lookAt(aim);
+        droneCam.updateMatrixWorld();
+        // Draw into the bottom-left corner, copy it out, then let the main view overwrite it.
+        dynamic.visible = false;
+        renderer.shadowMap.autoUpdate = false;
+        renderer.setViewport(0, 0, FEED_W, FEED_H);
+        renderer.setScissor(0, 0, FEED_W, FEED_H);
+        renderer.setScissorTest(true);
+        renderer.render(scene, droneCam);
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, el.clientWidth, el.clientHeight);
+        renderer.shadowMap.autoUpdate = true;
+        dynamic.visible = true;
+        const c = renderer.domElement;
+        const pr = renderer.getPixelRatio();
+        feedCtx.drawImage(
+          c,
+          0,
+          c.height - FEED_H * pr,
+          FEED_W * pr,
+          FEED_H * pr,
+          0,
+          0,
+          FEED_W,
+          FEED_H,
+        );
+        const dist = droneCam.position.distanceTo(inc);
+        const v = inc.project(droneCam);
+        const inFrame = v.z < 1 && Math.abs(v.x) < 1.2 && Math.abs(v.y) < 1.2;
+        const fy = 1 / Math.tan(THREE.MathUtils.degToRad(droneCam.fov / 2));
+        droneCam.getWorldDirection(camDir);
+        publishFeed({
+          droneId: s.assignedId!,
+          image: feedCanvas,
+          target: inFrame
+            ? {
+                x: ((v.x + 1) / 2) * FEED_W,
+                y: ((1 - v.y) / 2) * FEED_H,
+                r: (s.incident.hazardRadiusM / Math.max(dist, 1)) * fy * (FEED_H / 2),
+              }
+            : null,
+          headingDeg: THREE.MathUtils.radToDeg(Math.atan2(camDir.x, -camDir.z)),
+          at: performance.now(),
+        });
+      }
       const high = latest.current.quality === "HIGH";
       if (high !== wasHigh) {
         wasHigh = high;

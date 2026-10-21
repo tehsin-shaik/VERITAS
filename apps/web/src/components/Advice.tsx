@@ -7,6 +7,7 @@ const REASON: Record<string, string> = {
   NOT_CONFIGURED: "no model configured",
   TIMEOUT: "model timed out",
   PROVIDER_ERROR: "model unreachable",
+  RATE_LIMITED: "model rate-limited",
   INVALID_OUTPUT: "model output rejected",
 };
 

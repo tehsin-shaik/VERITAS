@@ -96,6 +96,53 @@ describe("ai advisor contract", () => {
     expect(none).toMatchObject({ matchesPlan: true, policy: { ok: true } });
   });
 
+  it("reports HTTP 429 as rate-limited and skips calls until retry-after passes", async () => {
+    const calls: Call[] = [];
+    const limited = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init: init ?? {} });
+      return new Response("{}", { status: 429, headers: { "retry-after": "30" } });
+    }) as typeof fetch;
+    const advisor = new AiAdvisor(provider(limited));
+    const e = engineAwaitingApproval();
+    expect(await adviseOnScene(advisor, e, "R")).toMatchObject({
+      source: "RULES",
+      reason: "RATE_LIMITED",
+    });
+    expect(await adviseOnScene(advisor, e, "R")).toMatchObject({ reason: "RATE_LIMITED" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("retries once when the model returns malformed JSON", async () => {
+    const replies = [
+      new Response(JSON.stringify({ error: { code: "json_validate_failed" } }), { status: 400 }),
+      new Response(JSON.stringify(fixture("analysis-valid"))),
+    ];
+    let n = 0;
+    const flaky = (async () => replies[n++]!) as typeof fetch;
+    const a = await adviseOnScene(new AiAdvisor(provider(flaky)), engineAwaitingApproval(), "R");
+    expect(a).toMatchObject({ source: "LIVE", reason: null });
+    expect(n).toBe(2);
+    const calls: Call[] = [];
+    const bad = new AiAdvisor(provider(fakeFetch(fixture("analysis-invalid-json"), 200, calls)));
+    expect(await adviseOnScene(bad, engineAwaitingApproval(), "R")).toMatchObject({
+      reason: "INVALID_OUTPUT",
+    });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("sends reasoning_effort only when it is configured", async () => {
+    const calls: Call[] = [];
+    const f = fakeFetch(fixture("analysis-valid"), 200, calls);
+    const tuned = new OpenAiCompatibleProvider(
+      { baseUrl: "http://model.test/v1", model: "m", reasoningEffort: "low" },
+      f,
+    );
+    await adviseOnScene(new AiAdvisor(tuned), engineAwaitingApproval(), "R");
+    await adviseOnScene(new AiAdvisor(provider(f)), engineAwaitingApproval(), "R");
+    expect(JSON.parse(String(calls[0]!.init.body)).reasoning_effort).toBe("low");
+    expect(JSON.parse(String(calls[1]!.init.body))).not.toHaveProperty("reasoning_effort");
+  });
+
   it("enforces the deadline even when the provider ignores cancellation", async () => {
     const t0 = Date.now();
     const a = await adviseOnScene(new AiAdvisor(stuck, 50), engineAwaitingApproval(), "R");

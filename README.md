@@ -4,14 +4,14 @@
 
 A simulation-first, cyber-resilient emergency-response platform for drones. Every drone and operator has its own cryptographic identity, every command is signed and checked on the drone, and telemetry is tested against physics and the drone's other sensors. When GNSS is spoofed the responder drops it and flies on visual odometry and IMU; when a drone cannot be trusted it is quarantined and its task reassigned. Safety-critical actions need human approval, an optional AI advisor only explains and recommends, and every decision goes into a hash-chained audit log.
 
-**Status:** simulation and PX4 software-in-the-loop (SITL) only. One drone can be flown by a simulated PX4 autopilot over MAVLink, and a ROS 2 package mirrors the mission onto ROS topics. No real hardware has been flown and no live AI model has been evaluated. See [docs/VALIDATION.md](docs/VALIDATION.md) for exactly what is tested and how.
+**Status:** simulation and PX4 software-in-the-loop (SITL) only. One drone can be flown by a simulated PX4 autopilot over MAVLink, and a ROS 2 package mirrors the mission onto ROS topics. No real hardware has been flown. The optional AI advisor has been evaluated live on one hosted model (GPT-OSS 120B on Groq) and stays advisory only. See [docs/VALIDATION.md](docs/VALIDATION.md) for exactly what is tested and how.
 
 | Phase                         | State                                                                                                         |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | 0. Tooling                    | Done: pnpm workspaces, strict TypeScript, ESLint, Prettier, Vitest, pre-commit hook, CI                       |
 | 1. Deterministic core         | Done: scenarios, state machine, GNSS-spoof detection, trust, signed commands, audit log                       |
 | 2. Gateway and command centre | Done: REST + WebSocket gateway, server-side signing, web UI with 3D digital twin                              |
-| 3. AI decision support        | Done: advisory AI gateway with deadline and rule-based fallback, reports, SQLite                              |
+| 3. AI decision support        | Done: advisory AI gateway with deadline and rule-based fallback, live GPT-OSS 120B eval, reports, SQLite      |
 | 4. Swarm trust                | Done (simulation): signed peer heartbeats, range and direction checks, k-of-n quarantine, three swarm attacks |
 | 5. PX4 SITL and ROS 2         | Done (SITL): MAVLink bridge to PX4 SIH, recorded and replayable SITL runs, ROS 2 Humble topic bridge          |
 | 6. Evaluation                 | Planned                                                                                                       |
@@ -64,25 +64,34 @@ Each run prints the timeline and writes `summary.json`, `events.json`, `audit.js
 
 All settings are environment variables read by the gateway. Copy `.env.example` for reference; `.env` files are git-ignored. Nothing is required: with no variables set the gateway listens on localhost, keeps incidents in `apps/gateway/data/edr.sqlite` and uses rule-based advice only.
 
-| Variable              | Default           | Meaning                                                                                             |
-| --------------------- | ----------------- | --------------------------------------------------------------------------------------------------- |
-| `PORT`                | `8787`            | Gateway port                                                                                        |
-| `HOST`                | `127.0.0.1`       | Bind address. Accounts have no passwords, so the gateway refuses non-loopback addresses             |
-| `EDR_ALLOW_REMOTE`    | unset             | Set to `1` to allow a non-loopback `HOST` anyway (anyone who can reach it gets every role)          |
-| `EDR_DB_PATH`         | `data/edr.sqlite` | SQLite file for closed incidents, audit chains and reports (relative to the gateway's folder)       |
-| `EDR_ALLOWED_ORIGINS` | none              | Comma-separated extra browser origins allowed on the event stream                                   |
-| `EDR_AI_BASE_URL`     | none              | OpenAI-compatible endpoint, e.g. `https://api.openai.com/v1` or a local `http://127.0.0.1:11434/v1` |
-| `EDR_AI_MODEL`        | none              | Model name sent to that endpoint                                                                    |
-| `EDR_AI_API_KEY`      | none              | API key, if the endpoint needs one. Read only by the gateway; never sent to the browser             |
-| `EDR_AI_TIMEOUT_MS`   | `4000`            | Hard deadline per model call                                                                        |
+| Variable                  | Default           | Meaning                                                                                                         |
+| ------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------- |
+| `PORT`                    | `8787`            | Gateway port                                                                                                    |
+| `HOST`                    | `127.0.0.1`       | Bind address. Accounts have no passwords, so the gateway refuses non-loopback addresses                         |
+| `EDR_ALLOW_REMOTE`        | unset             | Set to `1` to allow a non-loopback `HOST` anyway (anyone who can reach it gets every role)                      |
+| `EDR_DB_PATH`             | `data/edr.sqlite` | SQLite file for closed incidents, audit chains and reports (relative to the gateway's folder)                   |
+| `EDR_ALLOWED_ORIGINS`     | none              | Comma-separated extra browser origins allowed on the event stream                                               |
+| `EDR_AI_BASE_URL`         | none              | OpenAI-compatible endpoint, e.g. `https://api.openai.com/v1` or a local `http://127.0.0.1:11434/v1`             |
+| `EDR_AI_MODEL`            | none              | Model name sent to that endpoint                                                                                |
+| `EDR_AI_API_KEY`          | none              | API key, if the endpoint needs one. Read only by the gateway; never sent to the browser                         |
+| `EDR_AI_TIMEOUT_MS`       | `4000`            | Hard deadline per model call                                                                                    |
+| `EDR_AI_REASONING_EFFORT` | unset             | `low`, `medium` or `high`, sent as `reasoning_effort` for reasoning models such as gpt-oss; unset sends nothing |
 
-PowerShell example for one session:
+PowerShell example for one session, using GPT-OSS 120B on Groq (create a key at console.groq.com):
 
 ```powershell
-$env:EDR_AI_BASE_URL = "http://127.0.0.1:11434/v1"
-$env:EDR_AI_MODEL = "your-model-name"
+$env:EDR_AI_BASE_URL = "https://api.groq.com/openai/v1"
+$env:EDR_AI_MODEL = "openai/gpt-oss-120b"
+$env:EDR_AI_API_KEY = "<your Groq key>"
+$env:EDR_AI_REASONING_EFFORT = "medium"
 pnpm dev
 ```
+
+For a local model instead, set `EDR_AI_BASE_URL` to `http://127.0.0.1:11434/v1` and `EDR_AI_MODEL` to the model name, with no key.
+
+Groq's free tier allows about 8,000 tokens per minute for this model; one advice or Ask call uses roughly 1,000–2,000. When the limit is hit the gateway gets HTTP 429, labels the answer **Rules · model rate-limited** and stops calling the model until the provider's `retry-after` passes. If the model returns malformed JSON, the gateway retries once within the deadline before falling back to rules. With `low`, gpt-oss-120b sometimes wrote invalid numbers (`"confidence": 0. nine`) that Groq's JSON mode rejected; `medium` did not in our runs, so it is the suggested setting.
+
+`pnpm ai:eval` runs every preset to the approval step with the configured model, asks for on-scene advice and one operator question, and writes the result (source, fallback reason, latency, policy check, plan match, summary) to `experiments/results/ai-eval/`. Set `EDR_AI_EVAL_PACE_MS=9000` to stay under a free-tier limit.
 
 ## How it works
 
@@ -110,9 +119,9 @@ Operator approval -> gateway signs the command -> drone-side verifier (key, sign
 | Fleet     | Every drone's status, battery, tank, trust and attestation; quarantine                                                                                                                                                                                                |
 | Security  | Detections, rejected commands and telemetry; swarm trust: peer objections, k-of-n votes, rejected heartbeats, quarantine and reassignment                                                                                                                             |
 | Analytics | KPI tiles, response time and attacks stopped per run, mission records                                                                                                                                                                                                 |
-| System    | Secure data flow and validation status                                                                                                                                                                                                                                |
+| System    | Clickable secure data flow (checks, threats stopped, REAL / SIMULATED / PX4 SITL per step), AI advisor setup and last call, PX4 SITL and ROS 2 status, what is real vs simulated                                                                                      |
 
-The camera and thermal views are generated from simulated sensor values, not real video.
+The camera and thermal views are synthetic, not real video. With the 3D twin running, the camera is rendered from the twin's scene by a gimbal on the responder that stays pointed at the incident; thermal recolours that image by brightness and adds a hot spot sized by the incident temperature sensor. Smoke appears in the camera view once the smoke sensor passes its alarm level (thermal sees through it). The HUD (altitude, speed, heading, range, navigation source, quarantine banner) is read from the mission snapshots. Without the twin it falls back to a top-down sketch. **Larger** enlarges the feed.
 
 The twin is a procedural industrial site under a high afternoon sun: crisp shadows, muted film-style colour with cool shadows and a vignette, concrete aprons, kerbed roads with street lights, a fenced solar array on aluminium frames, railed transformers, storage tanks with a pipe run, containers and palms. **HQ** adds ambient occlusion, bloom, soft shadows and the colour grade; **Fast** turns them off and is chosen automatically on software renderers. It has only been checked in Chromium on a software renderer, not on a hardware GPU.
 
@@ -139,6 +148,7 @@ All routes are under `/api`. Everything except the first three needs `Authorizat
 | `GET /incidents/:id/export?fmt=json\|csv` | Hash-chained audit records                                        |
 | `GET /incidents/:id/report`               | Post-incident report (facts from the log + narrative)             |
 | `GET /ai/status`                          | Whether a model is configured                                     |
+| `GET /system/status`                      | AI provider host, model, key set or not, last call; PX4 link      |
 | `POST /ai/analyze`                        | Re-run on-scene analysis (not observers)                          |
 | `POST /ai/chat`                           | Ask a question about the mission (`question`, max 500 characters) |
 

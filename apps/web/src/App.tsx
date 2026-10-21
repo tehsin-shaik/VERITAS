@@ -197,7 +197,7 @@ export function App() {
         {tab === "Security" && <SecurityPage store={store} />}
         {tab === "Incidents" && <IncidentsPage store={store} />}
         {tab === "Analytics" && <AnalyticsPage store={store} />}
-        {tab === "System" && <SystemPage />}
+        {tab === "System" && <SystemPage store={store} />}
       </main>
     </div>
   );

@@ -23,7 +23,7 @@ export function Stepper(props: { state: string | undefined; events: MissionEvent
         return (
           <li key={s.label} className={cls}>
             <span className="step-dot" />
-            {s.label}
+            <span className="step-label">{s.label}</span>
           </li>
         );
       })}

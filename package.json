@@ -16,6 +16,7 @@
     "prepare": "husky",
     "sim": "tsx packages/core/src/cli/run-scenario.ts",
     "sitl": "pnpm --filter @edr/px4-bridge sitl",
+    "ai:eval": "pnpm --filter @edr/gateway ai:eval",
     "check:bundle": "pnpm --filter @edr/web build && node scripts/check-web-bundle.mjs",
     "dev": "pnpm --parallel --filter @edr/gateway --filter @edr/web dev"
   },

@@ -9,6 +9,31 @@ import type {
   PresetView,
 } from "@edr/protocol";
 
+export interface SystemStatus {
+  ai: {
+    configured: boolean;
+    model: string | null;
+    endpoint: string | null;
+    keyConfigured: boolean;
+    timeoutMs: number;
+    lastCall: {
+      at: string;
+      source: "LIVE" | "RULES";
+      reason: string | null;
+      model: string | null;
+      latencyMs: number;
+    } | null;
+  };
+  px4: {
+    droneId: string;
+    link: string;
+    mode: string;
+    armed: boolean;
+    heartbeatAgeS: number | null;
+  } | null;
+  eventClients: number;
+}
+
 /** The browser holds only a session token. All signing happens in the gateway. */
 let token: string | null =
   typeof sessionStorage === "undefined" ? null : sessionStorage.getItem("edr.token");
@@ -87,6 +112,7 @@ export const api = {
   auditRecords: <T>(runId: string) => call<T>("GET", `/incidents/${runId}/export?fmt=json`),
   aiStatus: () =>
     call<{ configured: boolean; model: string | null; timeoutMs: number }>("GET", "/ai/status"),
+  systemStatus: () => call<SystemStatus>("GET", "/system/status"),
   analyze: () => call<AiAdvice>("POST", "/ai/analyze"),
   ask: (question: string) => call<AiAnswer>("POST", "/ai/chat", { question }),
   report: (runId: string) => call<IncidentReport>("GET", `/incidents/${runId}/report`),

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerMessage } from "@edr/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import { AiAdvisor } from "../src/ai/index.js";
+import { AiAdvisor, OpenAiCompatibleProvider } from "../src/ai/index.js";
 import { buildApp } from "../src/app.js";
 
 let app: ReturnType<typeof buildApp>;
@@ -36,6 +36,7 @@ describe("access control", () => {
       "/api/incidents/current/export?fmt=json",
       "/api/incidents/RUN-X/report",
       "/api/ai/status",
+      "/api/system/status",
     ]) {
       expect((await app.inject(url)).statusCode).toBe(401);
     }
@@ -129,5 +130,32 @@ describe("incident storage", { timeout: 40_000 }, () => {
       await app.inject({ url: `/api/incidents/${incident.runId}/report`, headers: viewer })
     ).json();
     expect(again).toEqual(report);
+  });
+});
+
+describe("system status", () => {
+  it("reports the AI setup and the last call without exposing the key", async () => {
+    const provider = new OpenAiCompatibleProvider(
+      { baseUrl: "https://llm.test/v1", model: "test-model", apiKey: "sk-test-secret" },
+      async () => new Response(JSON.stringify({ choices: [{ message: { content: "not json" } }] })),
+    );
+    app = buildApp({ ai: new AiAdvisor(provider) });
+    const h = await login("obs-1");
+    const before = await app.inject({ url: "/api/system/status", headers: h });
+    expect(before.json()).toMatchObject({
+      ai: { configured: true, model: "test-model", endpoint: "llm.test", keyConfigured: true },
+      px4: null,
+      eventClients: 0,
+    });
+    expect(before.json().ai.lastCall).toBeNull();
+    await app.inject({
+      method: "POST",
+      url: "/api/ai/chat",
+      headers: h,
+      payload: { question: "status?" },
+    });
+    const after = await app.inject({ url: "/api/system/status", headers: h });
+    expect(after.json().ai.lastCall).toMatchObject({ source: "RULES", reason: "INVALID_OUTPUT" });
+    expect(after.body).not.toContain("sk-test-secret");
   });
 });

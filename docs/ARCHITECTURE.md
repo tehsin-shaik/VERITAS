@@ -2,7 +2,7 @@
 
 ## Components
 
-- **Web client** (`apps/web`): command, incidents, fleet, security, analytics and system views, plus the 3D digital twin and a synthetic camera/thermal inset.
+- **Web client** (`apps/web`): command, incidents, fleet, security, analytics and system views, plus the 3D digital twin and a synthetic camera/thermal inset rendered from the twin's scene.
 - **Gateway** (`apps/gateway`): sessions and roles, server-side command signing, the WebSocket event stream, SQLite storage for closed incidents, and the AI advisor.
 - **Mission core** (`packages/core`): state machine, trust engine, GNSS-spoof detectors, quarantine and task reassignment, safety policy, command and telemetry verification, hash-chained event log.
 - **Protocol** (`packages/protocol`): zod schemas and shared types for scenarios, commands, events, wire messages and AI output.
@@ -26,6 +26,7 @@ RECOMMENDATION event -> gateway builds mission facts -> model (deadline) -> zod 
 
 - Provider-agnostic: any OpenAI-compatible chat-completions endpoint, configured with `EDR_AI_*` variables. The key stays in the gateway.
 - The engine never awaits the advisor. A stuck model cannot stall a mission.
+- Fallback reasons: not configured, timeout, provider error, rate-limited (HTTP 429; calls pause until `retry-after`) and invalid output (after one retry within the deadline, including a provider's own JSON-mode rejection).
 - A suggestion is evaluated with the same safety policy the drone applies, but it is never signed or sent. Approval always executes the scenario's planned mitigation.
 - Mission facts are sent as JSON and the prompt marks event text as data, not instructions.
 - Rule-based output claims no confidence. The UI labels every output **AI** (with model and latency) or **Rules** (with the fallback reason).
