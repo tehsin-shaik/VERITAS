@@ -6,3 +6,8 @@
 - The UI shows only what is in the event log.
 - In docs, say exactly what was validated and how (simulated vs real hardware).
 - Commit titles use Conventional Commits: `feat: ...`, `fix: ...`, `docs: ...`, `chore: ...`.
+
+## Commands
+
+- `pnpm install`
+- `pnpm check` runs lint, format check, typecheck and tests; it must pass before every commit.
