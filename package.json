@@ -14,7 +14,9 @@
     "test": "pnpm -r test",
     "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test",
     "prepare": "husky",
-    "sim": "tsx packages/core/src/cli/run-scenario.ts"
+    "sim": "tsx packages/core/src/cli/run-scenario.ts",
+    "check:bundle": "pnpm --filter @edr/web build && node scripts/check-web-bundle.mjs",
+    "dev": "pnpm --parallel --filter @edr/gateway --filter @edr/web dev"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

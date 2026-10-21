@@ -6,10 +6,16 @@ import { Vec3 } from "./geo.js";
 export const IncidentCategory = z.enum(["FIRE", "TRAFFIC", "MEDICAL"]);
 export type IncidentCategory = z.infer<typeof IncidentCategory>;
 
+export const IncidentSeverity = z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]);
+export type IncidentSeverity = z.infer<typeof IncidentSeverity>;
+
 export const Incident = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
   category: IncidentCategory,
+  severity: IncidentSeverity.default("MEDIUM"),
+  /** Human-readable place description shown to operators. */
+  location: z.string().default(""),
   assetName: z.string().min(1),
   energized: z.boolean().default(false),
   hazardRadiusM: z.number().positive(),

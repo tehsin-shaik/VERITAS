@@ -4,3 +4,4 @@ export * from "./events.js";
 export * from "./geo.js";
 export * from "./scenario.js";
 export * from "./telemetry.js";
+export * from "./wire.js";

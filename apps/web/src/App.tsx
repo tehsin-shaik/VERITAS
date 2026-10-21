@@ -1,0 +1,185 @@
+import { useEffect, useState } from "react";
+import type { OperatorView, PresetView } from "@edr/protocol";
+import { useMissionStore } from "./state/store.js";
+import { api } from "./lib/api.js";
+import { assignedDrone } from "./lib/mission.js";
+import { Badge } from "./components/ui.js";
+import { CommandPage } from "./pages/CommandPage.js";
+import { FleetPage } from "./pages/FleetPage.js";
+import { SecurityPage } from "./pages/SecurityPage.js";
+import { IncidentsPage } from "./pages/IncidentsPage.js";
+import { AnalyticsPage } from "./pages/AnalyticsPage.js";
+import { SystemPage } from "./pages/SystemPage.js";
+import { fmtT } from "./lib/mission.js";
+
+const TABS = ["Command", "Incidents", "Fleet", "Security", "Analytics", "System"] as const;
+type Tab = (typeof TABS)[number];
+
+export function App() {
+  const store = useMissionStore();
+  const [tab, setTab] = useState<Tab>("Command");
+  const [accounts, setAccounts] = useState<OperatorView[]>([]);
+  const [operator, setOperator] = useState<OperatorView | null>(api.savedOperator());
+  const [presets, setPresets] = useState<PresetView[]>([]);
+  const [presetId, setPresetId] = useState("fire-gnss-spoof");
+  const [speed, setSpeed] = useState(1);
+  const [handsFree, setHandsFree] = useState(false);
+  const [tracked, setTracked] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [securitySeen, setSecuritySeen] = useState(0);
+
+  useEffect(() => {
+    api.accounts().then(
+      async (list) => {
+        setAccounts(list);
+        if (!api.savedOperator() && list[0]) setOperator(await api.login(list[0].id));
+      },
+      () => setError("gateway unreachable"),
+    );
+    api.presets().then(setPresets, () => undefined);
+  }, []);
+
+  const s = store.snapshot;
+  const d = assignedDrone(s);
+  const ready = s
+    ? s.drones.filter((x) => x.status === "READY" || x.status === "ASSIGNED").length
+    : 0;
+
+  const securityCount = store.events.filter(
+    (e) => e.kind === "SECURITY" && e.severity !== "OK",
+  ).length;
+  const unread = tab === "Security" ? 0 : Math.max(0, securityCount - securitySeen);
+  useEffect(() => {
+    if (tab === "Security") setSecuritySeen(securityCount);
+  }, [tab, securityCount]);
+  useEffect(() => {
+    if (securityCount < securitySeen) setSecuritySeen(0);
+  }, [securityCount, securitySeen]);
+
+  const abort = async () => {
+    try {
+      await api.abort();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const start = async () => {
+    setError(null);
+    setTracked(null);
+    try {
+      await api.start(presetId, speed, handsFree);
+      setTab("Command");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <img src="/favicon.svg" alt="" />
+          <div>
+            <strong>Emergency Drone Response</strong>
+            <span>Detect · verify · respond</span>
+          </div>
+        </div>
+        <div className="status">
+          <Badge tone={store.connected ? "ok" : "crit"}>
+            {store.connected ? "Gateway live" : "Gateway offline"}
+          </Badge>
+          <Badge tone="muted">Source: simulation</Badge>
+          {s && (
+            <Badge tone={ready >= 2 ? "ok" : "warn"}>
+              Fleet {ready}/{s.drones.length} ready
+            </Badge>
+          )}
+          {d && (
+            <Badge tone={d.trust >= 80 ? "ok" : d.trust >= 70 ? "warn" : "crit"}>
+              Trust {Math.round(d.trust)}
+            </Badge>
+          )}
+        </div>
+        <label className="operator">
+          <select
+            value={operator?.id ?? ""}
+            onChange={async (e) => setOperator(await api.login(e.target.value))}
+            aria-label="Signed-in operator"
+          >
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </header>
+
+      <nav className="tabs">
+        {TABS.map((t) => (
+          <button key={t} className={t === tab ? "active" : ""} onClick={() => setTab(t)}>
+            {t}
+            {t === "Security" && unread > 0 && <span className="tab-count">{unread}</span>}
+          </button>
+        ))}
+        <div className="run-controls">
+          <select
+            value={presetId}
+            onChange={(e) => setPresetId(e.target.value)}
+            aria-label="Scenario"
+          >
+            {presets.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+              </option>
+            ))}
+          </select>
+          <div className="seg">
+            {[1, 2, 4].map((x) => (
+              <button key={x} className={x === speed ? "active" : ""} onClick={() => setSpeed(x)}>
+                ×{x}
+              </button>
+            ))}
+          </div>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={handsFree}
+              onChange={(e) => setHandsFree(e.target.checked)}
+            />{" "}
+            Hands-free
+          </label>
+          <button className="primary" onClick={start} disabled={operator?.role === "VIEWER"}>
+            {s && !s.terminal ? "Restart" : "Start scenario"}
+          </button>
+          <button
+            className="danger-outline"
+            onClick={abort}
+            disabled={!s || s.terminal || operator?.role === "VIEWER"}
+          >
+            Abort / recall
+          </button>
+          <span className="clock">T+{fmtT(s?.t ?? 0)}</span>
+        </div>
+      </nav>
+      {error && <div className="banner">{error}</div>}
+
+      <main>
+        {tab === "Command" && (
+          <CommandPage
+            store={store}
+            operator={operator}
+            tracked={tracked}
+            onTrack={(id) => setTracked((t) => (t === id ? null : id))}
+          />
+        )}
+        {tab === "Fleet" && <FleetPage store={store} operator={operator} />}
+        {tab === "Security" && <SecurityPage store={store} />}
+        {tab === "Incidents" && <IncidentsPage store={store} />}
+        {tab === "Analytics" && <AnalyticsPage store={store} />}
+        {tab === "System" && <SystemPage />}
+      </main>
+    </div>
+  );
+}

@@ -5,6 +5,8 @@ incident:
   id: INC-0003
   title: "Clinic forecourt: person down"
   category: MEDICAL
+  severity: CRITICAL
+  location: "Community clinic forecourt · ambulance 9 min out"
   assetName: Clinic forecourt
   hazardRadiusM: 10
   position: { x: 150, y: -220, z: 0 }

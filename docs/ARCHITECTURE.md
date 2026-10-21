@@ -13,3 +13,5 @@
 
 Scenario → simulated drones → telemetry → core (verify identity, check plausibility, cross-check peers) → state and events → gateway → UI.
 Operator approval → gateway signs the command → drone-side verifier → action → event log.
+
+The browser never receives a private key. It holds a bearer token, sends intent (approve, command, quarantine, abort) to the gateway, and renders state only from the WebSocket stream (`hello` with the backlog, then `event` and `frame` messages). The 3D twin and the camera/thermal inset read the same snapshots.

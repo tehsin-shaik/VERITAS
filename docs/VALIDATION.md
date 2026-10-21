@@ -26,6 +26,9 @@ Every run is deterministic from the scenario file and its seed.
 | Safety policy | Jet on energized equipment, wrong mission state, low trust, empty tank, too close, missing payload                                                       |
 | Telemetry     | Forged, mis-owned and stale-sequence frames rejected; forged frames never reach the ground picture                                                       |
 | Audit log     | Edited, removed or reordered records break the chain; CSV escaping                                                                                       |
+| Gateway       | Login and roles, full mission with human approval over REST + WebSocket, export matches the live stream, quarantine permissions, abort/recall rights     |
+| Web           | Event ordering and de-duplication, trail and sensor-trend reset per run, browser-side audit-chain verification catches an edited record                  |
+| Web bundle    | `pnpm check:bundle` fails if private-key material or signing code is present in the built UI                                                             |
 | Test vector   | `packages/protocol/test-vectors/command-ed25519.json` reproduces payload, public key and signature                                                       |
 
 ## Scenario results (simulation)
@@ -66,4 +69,6 @@ Defended runs are slightly faster than the no-attack run in some scenarios becau
 - PX4 SITL, Gazebo, MAVLink signing, SROS2
 - Real GNSS receivers or spoofing hardware; the C/N0 check uses a simplified signal model
 - Swarm peer cross-checks and k-of-n quarantine (planned)
-- Any UI, gateway or AI component
+- The command-centre UI was checked by hand in Chromium only (login, GNSS-spoof run, approval, every tab); no other browsers, no mobile layouts
+- Drone camera and thermal views are synthetic, generated from simulated sensor values
+- The recommendation card is rule-based; no AI model is connected yet

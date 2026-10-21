@@ -5,6 +5,8 @@ incident:
   id: INC-0002
   title: "Ring road km 14: collision"
   category: TRAFFIC
+  severity: HIGH
+  location: "Ring road eastbound, km 14 · two lanes blocked"
   assetName: Ring road km 14
   hazardRadiusM: 60
   position: { x: -340, y: 120, z: 0 }

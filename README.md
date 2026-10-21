@@ -40,4 +40,14 @@ pnpm sim sim/scenarios/highway-collision.yaml --attack sim/attacks/gnss-drift.ya
 
 Each run prints the timeline and writes `summary.json`, `events.json`, `audit.json` and `audit.csv` to `experiments/results/<run>/`. The same scenario and seed always produce the same audit-chain head.
 
+Run the command centre (gateway on port 8787, UI on port 5173):
+
+```bash
+pnpm dev
+```
+
+Open http://localhost:5173, pick an operator role, choose a scenario and press **Start scenario**. The gateway holds every signing key; the browser only gets a session token, and everything on screen is rebuilt from the gateway's event stream. Incident exports (JSON and CSV) are the same hash-chained audit records the timeline shows, and the Incidents view re-verifies the chain in the browser. The drone camera and thermal views are generated from the simulation, not real video.
+
+`pnpm check:bundle` builds the UI and fails if any private-key material or signing code ends up in `apps/web/dist`.
+
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).

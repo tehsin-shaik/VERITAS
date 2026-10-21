@@ -296,12 +296,17 @@ export class MissionEngine {
   }
 
   /** Ground-station signer: builds and signs a command with the operator's enrolled key. */
-  issueCommand(operator: Operator, type: CommandType, params: CommandParams): CommandEnvelope {
+  issueCommand(
+    operator: Operator,
+    type: CommandType,
+    params: CommandParams,
+    droneId: string = this.assignedId ?? "none",
+  ): CommandEnvelope {
     const keys = this.operatorKeys.get(operator.id) ?? keyPairFromSeed(this.commandRng.hex(32));
     return signCommand(
       {
         id: `cmd-${this.commandRng.hex(4)}`,
-        droneId: this.assignedId ?? "none",
+        droneId,
         type,
         params,
         issuer: { id: operator.id, role: operator.role },
@@ -392,6 +397,18 @@ export class MissionEngine {
         this.security.firstDetectionS ??= round(this.t, 3);
       }
     });
+  }
+
+  /** Operator-ordered quarantine; same path as a trust-driven one (task reassigned if needed). */
+  quarantineDrone(droneId: string, operator: Operator): boolean {
+    const drone = this.drones.get(droneId);
+    if (!drone || drone.status === "QUARANTINED") return false;
+    this.emit("OPERATOR", "WARN", "QUARANTINE_ORDERED", `${operator.id} quarantined ${droneId}`, {
+      operator: operator.id,
+      droneId,
+    });
+    this.quarantine(drone);
+    return true;
   }
 
   abort(reason: string): void {

@@ -9,6 +9,8 @@ incident:
   id: INC-0001
   title: "Inverter Block 7: thermal anomaly"
   category: FIRE
+  severity: HIGH
+  location: "South array, row 7 · 1.5 MVA central inverter"
   assetName: Inverter Block 7
   energized: true
   hazardRadiusM: 30
