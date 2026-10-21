@@ -1,0 +1,23 @@
+{
+  "description": "Signed command envelope. The signature is Ed25519 over the canonical JSON payload (keys sorted, no whitespace, sig field omitted).",
+  "privateKeySeedHex": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+  "publicKeyHex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+  "canonicalPayload": "{\"droneId\":\"ER-02\",\"id\":\"cmd-0001\",\"issuedAtMs\":1000,\"issuer\":{\"id\":\"ic-1\",\"role\":\"INCIDENT_COMMANDER\"},\"keyId\":\"key-ic-1\",\"nonce\":\"00112233445566778899aabb\",\"params\":{\"level\":2},\"ttlMs\":10000,\"type\":\"PUMP_SET\"}",
+  "envelope": {
+    "id": "cmd-0001",
+    "droneId": "ER-02",
+    "type": "PUMP_SET",
+    "params": {
+      "level": 2
+    },
+    "issuer": {
+      "id": "ic-1",
+      "role": "INCIDENT_COMMANDER"
+    },
+    "nonce": "00112233445566778899aabb",
+    "issuedAtMs": 1000,
+    "ttlMs": 10000,
+    "keyId": "key-ic-1",
+    "sig": "d3a581b96b44fc227bfabdeba5dc9bba96c29305f6875a98df382a8e2f17ee74831f292c77f5c931340f69f8b3238dedfd7a2b42ef1ea049359701d3aae23c09"
+  }
+}

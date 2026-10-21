@@ -1,0 +1,92 @@
+id: solar-farm-inverter-fire
+title: Inverter station thermal runaway
+seed: 4242
+timing:
+  analysisS: 2
+  assessS: 3
+  approvalDelayS: 4
+incident:
+  id: INC-0001
+  title: "Inverter Block 7: thermal anomaly"
+  category: FIRE
+  assetName: Inverter Block 7
+  energized: true
+  hazardRadiusM: 30
+  position: { x: 260, y: 180, z: 0 }
+  requiredCapabilities: [THERMAL_CAMERA, WATER_MIST]
+  standoffM: 15
+sensors:
+  - {
+      id: temp,
+      label: Temperature,
+      unit: " C",
+      baseline: 33,
+      peak: 96,
+      rampStartS: 3,
+      rampEndS: 20,
+      alarmAt: 75,
+      clearAt: 45,
+    }
+  - {
+      id: smoke,
+      label: Smoke index,
+      unit: "",
+      baseline: 0.04,
+      peak: 0.8,
+      rampStartS: 3,
+      rampEndS: 20,
+      alarmAt: 0.5,
+      clearAt: 0.15,
+    }
+drones:
+  - {
+      id: ER-01,
+      name: Overwatch,
+      capabilities: [THERMAL_CAMERA, EO_CAMERA, LOUDSPEAKER],
+      home: { x: 0, y: 0, z: 0 },
+      batteryPct: 91,
+      maxSpeedMps: 14,
+      maxAccelMps2: 4,
+      cruiseAltM: 30,
+    }
+  - {
+      id: ER-02,
+      name: Suppression,
+      capabilities: [THERMAL_CAMERA, WATER_MIST],
+      home: { x: 10, y: 0, z: 0 },
+      batteryPct: 92,
+      tankL: 12,
+      waterL: 12,
+      maxSpeedMps: 12,
+      maxAccelMps2: 3.5,
+      cruiseAltM: 25,
+    }
+  - {
+      id: ER-03,
+      name: Suppression backup,
+      capabilities: [THERMAL_CAMERA, WATER_MIST],
+      home: { x: 20, y: 0, z: 0 },
+      batteryPct: 74,
+      tankL: 12,
+      waterL: 4,
+      maxSpeedMps: 12,
+      maxAccelMps2: 3.5,
+      cruiseAltM: 25,
+    }
+  - {
+      id: ER-04,
+      name: Medical,
+      capabilities: [EO_CAMERA, MEDICAL_PAYLOAD],
+      home: { x: 30, y: 0, z: 0 },
+      batteryPct: 33,
+      attestation: STALE,
+      maxSpeedMps: 13,
+      maxAccelMps2: 4,
+      cruiseAltM: 20,
+    }
+mitigation:
+  label: Engage level 2 water mist
+  command: PUMP_SET
+  params: { level: 2 }
+  decayTauS: 6
+  waterLps: 0.12

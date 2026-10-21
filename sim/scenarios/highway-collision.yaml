@@ -1,0 +1,50 @@
+id: highway-collision
+title: Multi-vehicle collision on the ring road
+seed: 1717
+incident:
+  id: INC-0002
+  title: "Ring road km 14: collision"
+  category: TRAFFIC
+  assetName: Ring road km 14
+  hazardRadiusM: 60
+  position: { x: -340, y: 120, z: 0 }
+  requiredCapabilities: [STROBE, LOUDSPEAKER]
+  standoffM: 25
+sensors:
+  - {
+      id: collision,
+      label: Collision classifier,
+      unit: "",
+      baseline: 0.02,
+      peak: 0.97,
+      rampStartS: 2,
+      rampEndS: 5,
+      alarmAt: 0.8,
+      clearAt: 0.3,
+    }
+drones:
+  - {
+      id: ER-11,
+      name: Traffic overwatch,
+      capabilities: [EO_CAMERA, STROBE, LOUDSPEAKER],
+      home: { x: 0, y: 0, z: 0 },
+      batteryPct: 85,
+      maxSpeedMps: 15,
+      maxAccelMps2: 4,
+      cruiseAltM: 35,
+    }
+  - {
+      id: ER-12,
+      name: Overwatch spare,
+      capabilities: [EO_CAMERA, THERMAL_CAMERA, LOUDSPEAKER],
+      home: { x: 10, y: 0, z: 0 },
+      batteryPct: 88,
+      maxSpeedMps: 14,
+      maxAccelMps2: 4,
+      cruiseAltM: 35,
+    }
+mitigation:
+  label: Activate strobe and recorded slow-down warning
+  command: LOUDSPEAKER
+  params: { db: 85, message: slow-down }
+  durationS: 12

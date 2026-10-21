@@ -1,0 +1,4 @@
+# Attacker records the approved mitigation command on the link and sends it again.
+attacks:
+  - kind: COMMAND_REPLAY
+    afterApprovalS: 2

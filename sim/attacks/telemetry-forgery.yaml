@@ -1,0 +1,5 @@
+# Attacker injects frames for the responder claiming a nearly empty battery, to trigger a false recall.
+attacks:
+  - kind: TELEMETRY_FORGERY
+    afterDispatchS: 6
+    batteryPct: 4

@@ -1,0 +1,50 @@
+id: clinic-medical-drop
+title: Collapsed person outside the community clinic
+seed: 909
+incident:
+  id: INC-0003
+  title: "Clinic forecourt: person down"
+  category: MEDICAL
+  assetName: Clinic forecourt
+  hazardRadiusM: 10
+  position: { x: 150, y: -220, z: 0 }
+  requiredCapabilities: [MEDICAL_PAYLOAD]
+  standoffM: 11
+sensors:
+  - {
+      id: casualty,
+      label: Casualty detection,
+      unit: "",
+      baseline: 0.01,
+      peak: 0.95,
+      rampStartS: 2,
+      rampEndS: 4,
+      alarmAt: 0.8,
+      clearAt: 0.2,
+    }
+drones:
+  - {
+      id: ER-21,
+      name: Medical,
+      capabilities: [EO_CAMERA, MEDICAL_PAYLOAD],
+      home: { x: 0, y: 0, z: 0 },
+      batteryPct: 97,
+      maxSpeedMps: 13,
+      maxAccelMps2: 4,
+      cruiseAltM: 20,
+    }
+  - {
+      id: ER-22,
+      name: Overwatch,
+      capabilities: [THERMAL_CAMERA, EO_CAMERA],
+      home: { x: 10, y: 0, z: 0 },
+      batteryPct: 90,
+      maxSpeedMps: 14,
+      maxAccelMps2: 4,
+      cruiseAltM: 30,
+    }
+mitigation:
+  label: Release first-aid and AED kit
+  command: PAYLOAD_RELEASE
+  params: { payload: aed-kit }
+  durationS: 5

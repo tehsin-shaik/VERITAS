@@ -1,0 +1,804 @@
+import type {
+  DroneSpec,
+  EventKind,
+  JsonValue,
+  MissionEvent,
+  MissionState,
+  Role,
+  Scenario,
+  Severity,
+  TelemetryFrame,
+  Vec3,
+} from "@edr/protocol";
+import type { CommandEnvelope, CommandParams, CommandType, Verification } from "@edr/protocol";
+import { gnssDisturbance, isGnssAttack } from "../attacks/gnss.js";
+import { AuditLog } from "../audit/audit.js";
+import { KeyRing, keyPairFromSeed, type KeyPair } from "../commands/keys.js";
+import { signCommand } from "../commands/sign.js";
+import { signTelemetry, TelemetryVerifier } from "../commands/telemetry-auth.js";
+import { CommandVerifier } from "../commands/verifier.js";
+import { evaluatePolicy } from "../policy/policy.js";
+import { GnssMonitor, type Finding, type FindingKind } from "../detectors/gnss.js";
+import { TRUST_THRESHOLDS, TrustScore } from "../trust/trust.js";
+import { SimClock } from "./clock.js";
+import { rankDrones, type DispatchRank } from "./dispatch.js";
+import { batteryDrainPct, flyToward, type Body } from "./kinematics.js";
+import { Rng } from "./rng.js";
+import { decayedValue, rampValue } from "./sensors.js";
+import { MissionMachine } from "./state-machine.js";
+import { TelemetrySynth } from "./telemetry.js";
+import { add, dist, horizontalDist, len, normalize, scale, sub, vec } from "./vec.js";
+
+export type DroneStatus = "READY" | "ASSIGNED" | "MAINTENANCE" | "QUARANTINED";
+
+export interface DroneState {
+  spec: DroneSpec;
+  body: Body;
+  batteryPct: number;
+  waterL: number;
+  trust: number;
+  status: DroneStatus;
+  airborne: boolean;
+  lastFrame?: TelemetryFrame;
+  synth: TelemetrySynth;
+  /** Flight controller's position estimate; the controller never sees the true position. */
+  nav: Vec3;
+  gnssIsolated: boolean;
+  monitor: GnssMonitor;
+  trustScore: TrustScore;
+}
+
+export interface Operator {
+  id: string;
+  role: Role;
+}
+
+export interface EngineOptions {
+  /** Approve automatically after the scenario's approval delay (headless runs). Default true. */
+  autoApprove?: boolean;
+  /** Run detectors, trust scoring and navigation recovery. Off only for baseline comparisons. */
+  defenses?: boolean;
+}
+
+export interface SecuritySummary {
+  attackStartS: number | null;
+  firstDetectionS: number | null;
+  detections: FindingKind[];
+  minTrust: number;
+  /** Largest gap between where the responder believed it was and where it really was. */
+  maxNavErrorM: number;
+  commandsRejected: number;
+  telemetryRejected: number;
+}
+
+export interface MissionResult {
+  scenarioId: string;
+  seed: number;
+  outcome: MissionState;
+  assignedDroneId: string | null;
+  detectedAtS: number | null;
+  closedAtS: number;
+  responseTimeS: number | null;
+  waterUsedL: number;
+  security: SecuritySummary;
+  /** Hash of the last audit record; equal heads mean identical runs. */
+  auditHead: string;
+  events: MissionEvent[];
+}
+
+/** Simulated crew enrolled at the ground station. Their private keys stand in for the gateway signer. */
+export const CREW: readonly Operator[] = [
+  { id: "ic-1", role: "INCIDENT_COMMANDER" },
+  { id: "op-1", role: "OPERATOR" },
+  { id: "obs-1", role: "VIEWER" },
+];
+
+export const COMMAND_TTL_MS = 10_000;
+const FORGERY_BURST_FRAMES = 10;
+
+const ARRIVAL_TOLERANCE_M = 2;
+const STABLE_SPEED_MPS = 0.5;
+/** Weight of each new position fix in the controller's estimate. */
+const NAV_CORRECTION_GAIN = 0.05;
+const FLYING_STATES: MissionState[] = [
+  "EN_ROUTE",
+  "CYBER_ALERT",
+  "NAV_RECOVERY",
+  "ON_SCENE",
+  "ASSESSING",
+  "AWAITING_APPROVAL",
+  "MITIGATING",
+];
+const ALERTABLE_STATES: MissionState[] = FLYING_STATES.filter((s) => s !== "CYBER_ALERT");
+
+export class MissionEngine {
+  readonly clock: SimClock;
+  readonly machine = new MissionMachine();
+  readonly events: MissionEvent[] = [];
+  readonly drones = new Map<string, DroneState>();
+  readonly sensorValues: Record<string, number> = {};
+  assignedId: string | null = null;
+  dispatchRanking: DispatchRank[] = [];
+  waterUsedL = 0;
+
+  protected readonly rng: Rng;
+  protected phaseStartT = 0;
+  protected detectedAtS: number | null = null;
+  private mitigationStart: { t: number; values: Record<string, number> } | null = null;
+  protected dispatchedAtS: number | null = null;
+  private readonly autoApprove: boolean;
+  readonly defenses: boolean;
+  private readonly security: SecuritySummary = {
+    attackStartS: null,
+    firstDetectionS: null,
+    detections: [],
+    minTrust: 100,
+    maxNavErrorM: 0,
+    commandsRejected: 0,
+    telemetryRejected: 0,
+  };
+  readonly audit = new AuditLog();
+  readonly keyring = new KeyRing();
+  private readonly operatorKeys = new Map<string, KeyPair>();
+  private readonly droneKeys = new Map<string, KeyPair>();
+  private readonly commandRng: Rng;
+  private readonly attackerRng: Rng;
+  private readonly verifier: CommandVerifier;
+  private readonly telemetryVerifier: TelemetryVerifier;
+  private lastAccepted: CommandEnvelope | null = null;
+  private approvedAtS: number | null = null;
+  private readonly firedAttacks = new Set<number>();
+  private actuationBlockedLogged = false;
+
+  constructor(
+    readonly scenario: Scenario,
+    options: EngineOptions = {},
+  ) {
+    this.autoApprove = options.autoApprove ?? true;
+    this.defenses = options.defenses ?? true;
+    this.clock = new SimClock(scenario.tickHz);
+    this.rng = new Rng(scenario.seed);
+    this.commandRng = this.rng.fork("commands");
+    this.attackerRng = this.rng.fork("attacker");
+    for (const op of CREW) {
+      const keys = keyPairFromSeed(this.rng.fork(`key:${op.id}`).hex(32));
+      this.operatorKeys.set(op.id, keys);
+      this.keyring.add({
+        keyId: `key-${op.id}`,
+        ownerId: op.id,
+        role: op.role,
+        publicKey: keys.publicKey,
+      });
+    }
+    for (const spec of scenario.drones) {
+      const keys = keyPairFromSeed(this.rng.fork(`key:${spec.id}`).hex(32));
+      this.droneKeys.set(spec.id, keys);
+      this.keyring.add({
+        keyId: `key-${spec.id}`,
+        ownerId: spec.id,
+        role: "SYSTEM",
+        publicKey: keys.publicKey,
+      });
+    }
+    this.verifier = new CommandVerifier(this.keyring);
+    this.telemetryVerifier = new TelemetryVerifier(this.keyring);
+    for (const spec of scenario.drones) {
+      this.drones.set(spec.id, {
+        spec,
+        body: { pos: spec.home, vel: vec(0, 0, 0) },
+        batteryPct: spec.batteryPct,
+        waterL: spec.waterL,
+        trust: 100,
+        status: spec.attestation === "VALID" ? "READY" : "MAINTENANCE",
+        airborne: false,
+        synth: new TelemetrySynth(spec.id, this.rng.fork(`telemetry:${spec.id}`)),
+        nav: spec.home,
+        gnssIsolated: false,
+        monitor: new GnssMonitor(spec.maxSpeedMps),
+        trustScore: new TrustScore(),
+      });
+    }
+    for (const s of scenario.sensors) this.sensorValues[s.id] = s.baseline;
+    this.emit("SYSTEM", "INFO", "SCENARIO_START", scenario.title, {
+      scenarioId: scenario.id,
+      seed: scenario.seed,
+    });
+  }
+
+  get t(): number {
+    return this.clock.t;
+  }
+
+  get state(): MissionState {
+    return this.machine.state;
+  }
+
+  get assigned(): DroneState | null {
+    return this.assignedId ? (this.drones.get(this.assignedId) ?? null) : null;
+  }
+
+  emit(
+    kind: EventKind,
+    severity: Severity,
+    type: string,
+    text: string,
+    data?: { [key: string]: JsonValue },
+  ): MissionEvent {
+    const event: MissionEvent = {
+      seq: this.events.length,
+      t: round(this.t, 3),
+      kind,
+      severity,
+      type,
+      text,
+    };
+    if (data !== undefined) event.data = data;
+    this.events.push(event);
+    this.audit.append(event);
+    return event;
+  }
+
+  protected enter(to: MissionState, reason: string): void {
+    const from = this.machine.state;
+    this.machine.go(to, this.t, reason);
+    this.phaseStartT = this.t;
+    const severity: Severity = to === "RESOLVED" ? "OK" : to === "ABORTED" ? "CRIT" : "INFO";
+    this.emit("MISSION", severity, "STATE", `${from} -> ${to}: ${reason}`, { from, to });
+  }
+
+  protected inPhaseFor(seconds: number): boolean {
+    return this.t - this.phaseStartT >= seconds - 1e-9;
+  }
+
+  run(): MissionResult {
+    while (!this.machine.terminal && this.t < this.scenario.maxDurationS) this.step();
+    if (!this.machine.terminal) this.abort("mission time limit reached");
+    return this.result();
+  }
+
+  step(): void {
+    if (this.machine.terminal) return;
+    this.clock.advance();
+    this.updateSensors();
+    this.updateDrones();
+    this.injectCommandAttacks();
+    this.advanceMission();
+  }
+
+  approve(operator: Operator): boolean {
+    if (this.state !== "AWAITING_APPROVAL") return false;
+    const drone = this.assigned;
+    if (this.defenses && drone && drone.trust < TRUST_THRESHOLDS.actuation) {
+      if (!this.actuationBlockedLogged) {
+        this.actuationBlockedLogged = true;
+        this.emit(
+          "SECURITY",
+          "WARN",
+          "ACTUATION_BLOCKED",
+          `${drone.spec.id} trust ${Math.round(drone.trust)} below actuation threshold ${TRUST_THRESHOLDS.actuation}`,
+          { droneId: drone.spec.id, trust: Math.round(drone.trust), operator: operator.id },
+        );
+      }
+      return false;
+    }
+    this.actuationBlockedLogged = false;
+    const m = this.scenario.mitigation;
+    this.emit("OPERATOR", "INFO", "ACTUATION_AUTHORIZED", m.label, {
+      operator: operator.id,
+      role: operator.role,
+    });
+    const envelope = this.issueCommand(operator, m.command, m.params);
+    if (!this.submitCommand(envelope).accepted) return false;
+    this.lastAccepted = envelope;
+    this.approvedAtS = round(this.t, 3);
+    this.startMitigation();
+    return true;
+  }
+
+  /** Ground-station signer: builds and signs a command with the operator's enrolled key. */
+  issueCommand(operator: Operator, type: CommandType, params: CommandParams): CommandEnvelope {
+    const keys = this.operatorKeys.get(operator.id) ?? keyPairFromSeed(this.commandRng.hex(32));
+    return signCommand(
+      {
+        id: `cmd-${this.commandRng.hex(4)}`,
+        droneId: this.assignedId ?? "none",
+        type,
+        params,
+        issuer: { id: operator.id, role: operator.role },
+        nonce: this.commandRng.hex(12),
+        issuedAtMs: this.nowMs,
+        ttlMs: COMMAND_TTL_MS,
+        keyId: `key-${operator.id}`,
+      },
+      keys.privateKey,
+    );
+  }
+
+  /** Drone-side verification of a received command, with the safety policy for its current state. */
+  submitCommand(envelope: unknown): Verification {
+    const droneId = (envelope as { droneId?: unknown } | null)?.droneId;
+    const drone = typeof droneId === "string" ? this.drones.get(droneId) : undefined;
+    const inc = this.scenario.incident;
+    const verification = this.verifier.verify(envelope, {
+      nowMs: this.nowMs,
+      policy: (cmd) =>
+        drone
+          ? evaluatePolicy(cmd, {
+              missionState: this.state,
+              capabilities: drone.spec.capabilities,
+              trust: drone.trust,
+              waterL: drone.waterL,
+              altitudeM: drone.body.pos.z,
+              distanceToIncidentM: dist(drone.body.pos, inc.position),
+              incidentEnergized: inc.energized,
+            })
+          : { ok: false, reason: `unknown drone ${String(droneId)}` },
+    });
+    const checks = verification.checks.map((c) => ({
+      name: c.name,
+      status: c.status,
+      detail: c.detail,
+    }));
+    const cmd = envelope as Partial<CommandEnvelope>;
+    const data = { commandId: String(cmd.id), type: String(cmd.type), checks };
+    if (verification.accepted) {
+      this.emit(
+        "SECURITY",
+        "OK",
+        "COMMAND_ACCEPTED",
+        `${String(cmd.type)} accepted by ${String(droneId)}`,
+        data,
+      );
+    } else {
+      this.security.commandsRejected += 1;
+      this.emit(
+        "SECURITY",
+        "CRIT",
+        "COMMAND_REJECTED",
+        `${String(cmd.type)} rejected: ${verification.reason}`,
+        data,
+      );
+    }
+    return verification;
+  }
+
+  private get nowMs(): number {
+    return Math.round(this.t * 1000);
+  }
+
+  private injectCommandAttacks(): void {
+    if (this.approvedAtS === null || !this.lastAccepted) return;
+    this.scenario.attacks.forEach((attack, i) => {
+      if (attack.kind !== "COMMAND_REPLAY" && attack.kind !== "COMMAND_TAMPER") return;
+      if (this.firedAttacks.has(i) || this.t < this.approvedAtS! + attack.afterApprovalS - 1e-9)
+        return;
+      this.firedAttacks.add(i);
+      const captured = this.lastAccepted!;
+      const injected =
+        attack.kind === "COMMAND_REPLAY" ? captured : { ...captured, params: attack.params };
+      this.emit(
+        "SECURITY",
+        "WARN",
+        "COMMAND_INJECTED",
+        `link attacker sent ${attack.kind.toLowerCase()} of ${captured.id}`,
+        {
+          attack: attack.kind,
+        },
+      );
+      this.security.attackStartS ??= round(this.t, 3);
+      if (this.submitCommand(injected).accepted) {
+        this.emit("SECURITY", "CRIT", "ATTACK_SUCCEEDED", `${attack.kind} was accepted`);
+      } else {
+        this.security.firstDetectionS ??= round(this.t, 3);
+      }
+    });
+  }
+
+  abort(reason: string): void {
+    if (this.machine.terminal) return;
+    this.enter("ABORTED", reason);
+  }
+
+  result(): MissionResult {
+    const closedAtS = round(this.t, 3);
+    return {
+      scenarioId: this.scenario.id,
+      seed: this.scenario.seed,
+      outcome: this.state,
+      assignedDroneId: this.assignedId,
+      detectedAtS: this.detectedAtS,
+      closedAtS,
+      responseTimeS:
+        this.state === "RESOLVED" && this.detectedAtS !== null
+          ? round(closedAtS - this.detectedAtS, 3)
+          : null,
+      waterUsedL: round(this.waterUsedL, 2),
+      security: {
+        ...this.security,
+        minTrust: round(this.security.minTrust, 1),
+        maxNavErrorM: round(this.security.maxNavErrorM, 1),
+      },
+      auditHead: this.audit.head,
+      events: this.events,
+    };
+  }
+
+  /** Where the responder holds: standoff distance from the incident, on the side it approaches from. */
+  standoffPoint(drone: DroneState): Vec3 {
+    const inc = this.scenario.incident;
+    const fromIncident = normalize(
+      vec(drone.spec.home.x - inc.position.x, drone.spec.home.y - inc.position.y, 0),
+    );
+    const p = add(inc.position, scale(fromIncident, inc.standoffM));
+    return vec(p.x, p.y, drone.spec.cruiseAltM);
+  }
+
+  /** Position the flight controller believes the drone is at. */
+  protected navEstimate(drone: DroneState): Vec3 {
+    return drone.nav;
+  }
+
+  protected flightTarget(drone: DroneState): Vec3 | null {
+    if (drone.spec.id !== this.assignedId) return null;
+    return FLYING_STATES.includes(this.state) ? this.standoffPoint(drone) : null;
+  }
+
+  protected frameFor(drone: DroneState): TelemetryFrame {
+    let disturbance;
+    if (this.dispatchedAtS !== null) {
+      for (const attack of this.scenario.attacks.filter(isGnssAttack)) {
+        if ((attack.droneId ?? this.assignedId) !== drone.spec.id) continue;
+        disturbance = gnssDisturbance(attack, this.dispatchedAtS, this.t) ?? disturbance;
+        if (disturbance && this.security.attackStartS === null) {
+          this.security.attackStartS = round(this.t, 3);
+        }
+      }
+    }
+    return drone.synth.frame(this.t, drone.body, drone.batteryPct, disturbance);
+  }
+
+  private signFrame(drone: DroneState, frame: TelemetryFrame) {
+    const keys = this.droneKeys.get(drone.spec.id)!;
+    return signTelemetry(frame, `key-${drone.spec.id}`, keys.privateKey);
+  }
+
+  /** Ground station only acts on frames that verify against the drone's enrolled key. */
+  private receiveTelemetry(drone: DroneState, signed: unknown): boolean {
+    const verdict = this.telemetryVerifier.verify(signed);
+    if (!verdict.ok) {
+      this.security.telemetryRejected += 1;
+      if (
+        this.security.telemetryRejected === 1 ||
+        this.security.telemetryRejected % FORGERY_BURST_FRAMES === 0
+      ) {
+        this.emit(
+          "SECURITY",
+          "CRIT",
+          "TELEMETRY_REJECTED",
+          `frame claiming ${drone.spec.id} rejected: ${verdict.reason}`,
+          {
+            droneId: drone.spec.id,
+            rejected: this.security.telemetryRejected,
+          },
+        );
+      }
+      return false;
+    }
+    drone.lastFrame = verdict.frame;
+    this.onTelemetry(drone, verdict.frame);
+    return true;
+  }
+
+  /** Attacker on the link sends frames for the drone with a key that is not enrolled. */
+  private injectForgedTelemetry(drone: DroneState, genuine: TelemetryFrame): void {
+    if (this.dispatchedAtS === null) return;
+    for (const attack of this.scenario.attacks) {
+      if (attack.kind !== "TELEMETRY_FORGERY") continue;
+      if ((attack.droneId ?? this.assignedId) !== drone.spec.id) continue;
+      const start = this.dispatchedAtS + attack.afterDispatchS;
+      if (
+        this.t < start - 1e-9 ||
+        this.t >= start + FORGERY_BURST_FRAMES / this.scenario.tickHz - 1e-9
+      )
+        continue;
+      this.security.attackStartS ??= round(this.t, 3);
+      const forged = { ...genuine, seq: genuine.seq + 1000, batteryPct: attack.batteryPct };
+      const attackerKey = keyPairFromSeed(this.attackerRng.hex(32)).privateKey;
+      if (
+        this.receiveTelemetry(drone, signTelemetry(forged, `key-${drone.spec.id}`, attackerKey))
+      ) {
+        this.emit("SECURITY", "CRIT", "ATTACK_SUCCEEDED", "forged telemetry was accepted");
+      } else {
+        this.security.firstDetectionS ??= round(this.t, 3);
+      }
+    }
+  }
+
+  protected onTelemetry(drone: DroneState, frame: TelemetryFrame): void {
+    if (this.defenses) {
+      const findings = drone.monitor.check(frame);
+      const started = drone.trustScore.update(
+        findings.map((f) => f.kind),
+        this.clock.dt,
+        (kind) => kind.startsWith("GNSS_") && drone.gnssIsolated,
+      );
+      for (const f of findings.filter((f) => started.includes(f.kind))) this.onFinding(drone, f);
+      this.setTrust(drone, drone.trustScore.value);
+    }
+    const fix = drone.gnssIsolated ? frame.vo : frame.gnss;
+    drone.nav = add(drone.nav, scale(sub(fix, drone.nav), NAV_CORRECTION_GAIN));
+    if (drone.spec.id === this.assignedId) {
+      this.security.maxNavErrorM = Math.max(
+        this.security.maxNavErrorM,
+        dist(drone.nav, drone.body.pos),
+      );
+    }
+  }
+
+  protected setTrust(drone: DroneState, value: number): void {
+    const band = (v: number) =>
+      v < TRUST_THRESHOLDS.quarantine
+        ? "QUARANTINE"
+        : v < TRUST_THRESHOLDS.actuation
+          ? "NO_ACTUATION"
+          : v < TRUST_THRESHOLDS.dispatch
+            ? "NO_DISPATCH"
+            : "NOMINAL";
+    const before = band(drone.trust);
+    drone.trust = value;
+    if (drone.spec.id === this.assignedId) {
+      this.security.minTrust = Math.min(this.security.minTrust, value);
+    }
+    const after = band(value);
+    if (before !== after) {
+      this.emit(
+        "SECURITY",
+        after === "NOMINAL" ? "OK" : "WARN",
+        "TRUST_BAND",
+        `${drone.spec.id} trust ${Math.round(value)}: ${after}`,
+        { droneId: drone.spec.id, trust: Math.round(value), band: after },
+      );
+    }
+    if (after === "QUARANTINE" && drone.status !== "QUARANTINED") this.quarantine(drone);
+  }
+
+  private onFinding(drone: DroneState, finding: Finding): void {
+    if (this.security.firstDetectionS === null) this.security.firstDetectionS = round(this.t, 3);
+    if (!this.security.detections.includes(finding.kind))
+      this.security.detections.push(finding.kind);
+    this.emit("SECURITY", "WARN", finding.kind, `${drone.spec.id}: ${finding.detail}`, {
+      droneId: drone.spec.id,
+      ...finding.evidence,
+    });
+    if (drone.gnssIsolated) return;
+    drone.gnssIsolated = true;
+    this.emit(
+      "SECURITY",
+      "CRIT",
+      "GNSS_ISOLATED",
+      `${drone.spec.id}: GNSS excluded from navigation; using visual odometry and IMU`,
+      { droneId: drone.spec.id, cause: finding.kind },
+    );
+    if (drone.spec.id === this.assignedId && ALERTABLE_STATES.includes(this.state)) {
+      this.enter("CYBER_ALERT", `suspected GNSS spoofing on ${drone.spec.id}`);
+    }
+  }
+
+  protected quarantine(drone: DroneState): void {
+    drone.status = "QUARANTINED";
+    this.emit(
+      "SECURITY",
+      "CRIT",
+      "DRONE_QUARANTINED",
+      `${drone.spec.id} quarantined: trust ${Math.round(drone.trust)}`,
+      { droneId: drone.spec.id },
+    );
+    if (drone.spec.id === this.assignedId && this.machine.can("QUARANTINED")) {
+      this.assignedId = null;
+      this.enter("QUARANTINED", `${drone.spec.id} no longer trusted`);
+    }
+  }
+
+  private updateSensors(): void {
+    const m = this.scenario.mitigation;
+    for (const s of this.scenario.sensors) {
+      if (this.mitigationStart && m.decayTauS !== undefined) {
+        const v0 = this.mitigationStart.values[s.id] ?? s.peak;
+        this.sensorValues[s.id] = decayedValue(s, v0, this.mitigationStart.t, this.t, m.decayTauS);
+      } else if (!this.mitigationStart) {
+        this.sensorValues[s.id] = rampValue(s, this.t);
+      }
+    }
+  }
+
+  private updateDrones(): void {
+    const dt = this.clock.dt;
+    for (const drone of this.drones.values()) {
+      const target = this.flightTarget(drone);
+      if (target) {
+        drone.airborne = true;
+        // The controller steers from its own position estimate; the error carries into the true body.
+        const estimate = this.navEstimate(drone);
+        const believed = flyToward({ pos: estimate, vel: drone.body.vel }, target, drone.spec, dt);
+        drone.body = { pos: add(drone.body.pos, sub(believed.pos, estimate)), vel: believed.vel };
+        drone.nav = believed.pos;
+      } else if (drone.airborne) {
+        const before = drone.body.pos;
+        drone.body = flyToward(drone.body, drone.body.pos, drone.spec, dt);
+        drone.nav = add(drone.nav, sub(drone.body.pos, before));
+      }
+      drone.batteryPct = Math.max(
+        0,
+        drone.batteryPct - batteryDrainPct(len(drone.body.vel), dt, drone.airborne),
+      );
+      const frame = this.frameFor(drone);
+      this.receiveTelemetry(drone, this.signFrame(drone, frame));
+      this.injectForgedTelemetry(drone, frame);
+    }
+  }
+
+  protected advanceMission(): void {
+    const timing = this.scenario.timing;
+    switch (this.state) {
+      case "IDLE":
+        this.checkDetection();
+        break;
+      case "DETECTED":
+        this.enter("ANALYZING", "assessing sensor evidence");
+        break;
+      case "ANALYZING":
+        if (this.inPhaseFor(timing.analysisS)) this.rankAndPrepare();
+        break;
+      case "DISPATCH_READY":
+        this.dispatchBest();
+        break;
+      case "DISPATCHED":
+        this.enter("EN_ROUTE", `${this.assignedId} launched`);
+        break;
+      case "EN_ROUTE":
+      case "NAV_RECOVERY":
+        this.checkArrival();
+        break;
+      case "CYBER_ALERT":
+        this.enter("NAV_RECOVERY", "flying on visual odometry and IMU");
+        break;
+      case "QUARANTINED":
+        this.enter("REASSIGNING", "selecting replacement responder");
+        break;
+      case "REASSIGNING":
+        this.rankAndDispatch();
+        break;
+      case "ON_SCENE":
+        this.enter("ASSESSING", "on-scene assessment");
+        break;
+      case "ASSESSING":
+        if (this.inPhaseFor(timing.assessS)) {
+          this.emit("ANALYSIS", "WARN", "RECOMMENDATION", this.scenario.mitigation.label, {
+            command: this.scenario.mitigation.command,
+            requiresHumanApproval: true,
+          });
+          this.enter("AWAITING_APPROVAL", "recommendation needs human authorization");
+        }
+        break;
+      case "AWAITING_APPROVAL":
+        if (this.autoApprove && this.inPhaseFor(timing.approvalDelayS)) {
+          const commander = CREW[0]!;
+          if (!this.approve(commander) && this.security.commandsRejected > 0) {
+            this.abort("mitigation command rejected by drone");
+          }
+        }
+        break;
+      case "MITIGATING":
+        this.progressMitigation();
+        break;
+      default:
+        break;
+    }
+  }
+
+  private checkDetection(): void {
+    const alarms = this.scenario.sensors.filter((s) => (this.sensorValues[s.id] ?? 0) >= s.alarmAt);
+    if (alarms.length === 0) return;
+    this.detectedAtS = round(this.t, 3);
+    const summary = this.scenario.sensors
+      .map((s) => `${s.label} ${fmt(this.sensorValues[s.id] ?? 0)}${s.unit}`)
+      .join(" · ");
+    this.emit("SENSOR", "CRIT", "INCIDENT_DECLARED", this.scenario.incident.title, {
+      summary,
+      triggeredBy: alarms.map((s) => s.id),
+    });
+    this.enter("DETECTED", `${alarms.map((s) => s.label).join(", ")} over threshold`);
+  }
+
+  protected candidates() {
+    return [...this.drones.values()].map((d) => ({
+      spec: d.spec,
+      pos: d.body.pos,
+      batteryPct: d.batteryPct,
+      waterL: d.waterL,
+      trust: d.trust,
+      available: d.status === "READY",
+    }));
+  }
+
+  private rankAndPrepare(): void {
+    this.dispatchRanking = rankDrones(this.candidates(), this.scenario.incident);
+    this.emit("ANALYSIS", "INFO", "DISPATCH_RANKING", "Responders ranked", {
+      ranking: this.dispatchRanking.map((r) => ({
+        droneId: r.droneId,
+        score: r.score,
+        eligible: r.eligible,
+        reasons: r.reasons,
+      })),
+    });
+    this.enter("DISPATCH_READY", "ranking computed");
+  }
+
+  private rankAndDispatch(): void {
+    this.dispatchRanking = rankDrones(this.candidates(), this.scenario.incident);
+    this.dispatchBest();
+  }
+
+  protected dispatchBest(): void {
+    const best = this.dispatchRanking.find((r) => r.eligible);
+    if (!best) {
+      this.abort("no eligible drone");
+      return;
+    }
+    this.assignedId = best.droneId;
+    const drone = this.drones.get(best.droneId);
+    if (drone) drone.status = "ASSIGNED";
+    this.dispatchedAtS ??= round(this.t, 3);
+    this.emit("MISSION", "INFO", "DISPATCH", `${best.droneId} dispatched (score ${best.score})`, {
+      droneId: best.droneId,
+    });
+    this.enter("DISPATCHED", `best eligible drone ${best.droneId}`);
+  }
+
+  private checkArrival(): void {
+    const drone = this.assigned;
+    if (!drone) return;
+    const target = this.standoffPoint(drone);
+    const there =
+      horizontalDist(drone.body.pos, target) < ARRIVAL_TOLERANCE_M &&
+      Math.abs(drone.body.pos.z - target.z) < ARRIVAL_TOLERANCE_M &&
+      len(drone.body.vel) < STABLE_SPEED_MPS;
+    if (there) this.enter("ON_SCENE", `${drone.spec.id} on station`);
+  }
+
+  protected isStable(drone: DroneState): boolean {
+    return len(drone.body.vel) < STABLE_SPEED_MPS;
+  }
+
+  protected startMitigation(): void {
+    this.mitigationStart = { t: this.t, values: { ...this.sensorValues } };
+    this.enter("MITIGATING", this.scenario.mitigation.label);
+  }
+
+  private progressMitigation(): void {
+    const m = this.scenario.mitigation;
+    const drone = this.assigned;
+    if (drone && m.waterLps > 0 && drone.waterL > 0) {
+      const used = Math.min(drone.waterL, m.waterLps * this.clock.dt);
+      drone.waterL -= used;
+      this.waterUsedL += used;
+    }
+    const contained =
+      m.decayTauS !== undefined
+        ? this.scenario.sensors.every((s) => (this.sensorValues[s.id] ?? 0) <= s.clearAt)
+        : this.inPhaseFor(m.durationS ?? 0);
+    if (contained) {
+      this.emit("MISSION", "OK", "HAZARD_CONTAINED", `${this.scenario.incident.title}: contained`);
+      this.enter("RESOLVED", "hazard below threshold");
+    }
+  }
+}
+
+export function round(v: number, digits: number): number {
+  const k = 10 ** digits;
+  return Math.round(v * k) / k;
+}
+
+function fmt(v: number): string {
+  return Math.abs(v) >= 10 ? v.toFixed(0) : v.toFixed(2);
+}

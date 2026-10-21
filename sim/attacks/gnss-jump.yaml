@@ -1,0 +1,6 @@
+# Spoofer captures the responder's receiver and moves its fix several hundred metres at once.
+attacks:
+  - kind: GNSS_JUMP
+    afterDispatchS: 8
+    offset: { x: 640, y: -410, z: 0 }
+    durationS: 60

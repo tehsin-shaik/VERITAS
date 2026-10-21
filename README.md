@@ -4,7 +4,7 @@
 
 A simulation-first, cyber-resilient emergency-response platform for drone swarms. Every drone has its own cryptographic identity. Peers check each other's claims against physics and their own sensors. When a drone lies or is spoofed, the swarm quarantines it, reassigns its area and keeps the mission going. Safety-critical actions need human approval, and every decision goes into a hash-chained audit log.
 
-**Status:** project scaffold only. Nothing is implemented yet.
+**Status:** deterministic mission core implemented and tested in simulation only (no SITL, no hardware yet). See [docs/VALIDATION.md](docs/VALIDATION.md).
 
 ## Repository layout
 
@@ -29,5 +29,15 @@ Requires Node.js 22.12+ and pnpm (`npm install -g pnpm`).
 pnpm install
 pnpm check      # lint, format check, typecheck, tests
 ```
+
+Run a scenario headless, optionally with attacks:
+
+```bash
+pnpm sim sim/scenarios/solar-farm-inverter-fire.yaml
+pnpm sim sim/scenarios/solar-farm-inverter-fire.yaml --attack sim/attacks/gnss-jump.yaml --attack sim/attacks/command-replay.yaml
+pnpm sim sim/scenarios/highway-collision.yaml --attack sim/attacks/gnss-drift.yaml --no-defenses   # baseline
+```
+
+Each run prints the timeline and writes `summary.json`, `events.json`, `audit.json` and `audit.csv` to `experiments/results/<run>/`. The same scenario and seed always produce the same audit-chain head.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).

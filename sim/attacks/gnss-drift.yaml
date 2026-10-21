@@ -1,0 +1,7 @@
+# Slow drag-off: the spoofed fix walks away at 3 m/s so no single step looks impossible.
+attacks:
+  - kind: GNSS_DRIFT
+    afterDispatchS: 5
+    rateMps: 3
+    direction: { x: 0, y: 1, z: 0 }
+    durationS: 90

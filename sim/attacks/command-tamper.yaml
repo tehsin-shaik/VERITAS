@@ -1,0 +1,5 @@
+# Attacker edits the captured command's parameters (e.g. full-power jet) and resends it.
+attacks:
+  - kind: COMMAND_TAMPER
+    afterApprovalS: 1
+    params: { level: 3 }
