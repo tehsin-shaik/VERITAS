@@ -11,6 +11,7 @@ import { IncidentsPage } from "./pages/IncidentsPage.js";
 import { AnalyticsPage } from "./pages/AnalyticsPage.js";
 import { SystemPage } from "./pages/SystemPage.js";
 import { fmtT } from "./lib/mission.js";
+import { AccessGate } from "./components/AccessGate.js";
 
 const TABS = ["Command", "Incidents", "Fleet", "Security", "Analytics", "System"] as const;
 type Tab = (typeof TABS)[number];
@@ -29,14 +30,30 @@ export function App() {
   const [securitySeen, setSecuritySeen] = useState(0);
   const [ai, setAi] = useState<{ configured: boolean; model: string | null } | null>(null);
 
+  const [needCode, setNeedCode] = useState(false);
+
+  /** Load the accounts and sign in as the first one unless this tab already has a session. */
+  const signIn = async () => {
+    const list = await api.accounts();
+    setAccounts(list);
+    if (api.savedOperator() || !list[0]) return;
+    try {
+      setOperator(await api.login(list[0].id));
+    } catch (e) {
+      if ((e as Error).message !== "access code required") throw e;
+      api.setAccessCode(null);
+      setNeedCode(true);
+    }
+  };
+
   useEffect(() => {
-    api.accounts().then(
-      async (list) => {
-        setAccounts(list);
-        if (!api.savedOperator() && list[0]) setOperator(await api.login(list[0].id));
-      },
-      () => setError("gateway unreachable"),
-    );
+    api
+      .authConfig()
+      .then(async (cfg) => {
+        if (cfg.accessCodeRequired && !api.hasAccessCode()) setNeedCode(true);
+        else await signIn();
+      })
+      .catch(() => setError("gateway unreachable"));
     api.presets().then(setPresets, () => undefined);
     const poll = () => api.aiStatus().then(setAi, () => undefined);
     void poll();
@@ -83,6 +100,26 @@ export function App() {
       setError((e as Error).message);
     }
   };
+
+  if (needCode) {
+    return (
+      <AccessGate
+        onCode={async (code) => {
+          api.setAccessCode(code);
+          const list = await api.accounts();
+          setAccounts(list);
+          const first = api.savedOperator()?.id ?? list[0]?.id ?? "";
+          try {
+            setOperator(await api.login(first));
+            setNeedCode(false);
+          } catch (e) {
+            api.setAccessCode(null);
+            throw e;
+          }
+        }}
+      />
+    );
+  }
 
   return (
     <div className="app">

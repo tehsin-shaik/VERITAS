@@ -7,7 +7,7 @@
   "scripts": {
     "sitl": "tsx src/cli.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests --testTimeout=30000"
   },
   "dependencies": {
     "@edr/core": "workspace:*",

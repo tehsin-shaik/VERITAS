@@ -64,18 +64,19 @@ Each run prints the timeline and writes `summary.json`, `events.json`, `audit.js
 
 All settings are environment variables read by the gateway. Copy `.env.example` for reference; `.env` files are git-ignored. Nothing is required: with no variables set the gateway listens on localhost, keeps incidents in `apps/gateway/data/edr.sqlite` and uses rule-based advice only.
 
-| Variable                  | Default           | Meaning                                                                                                         |
-| ------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------- |
-| `PORT`                    | `8787`            | Gateway port                                                                                                    |
-| `HOST`                    | `127.0.0.1`       | Bind address. Accounts have no passwords, so the gateway refuses non-loopback addresses                         |
-| `EDR_ALLOW_REMOTE`        | unset             | Set to `1` to allow a non-loopback `HOST` anyway (anyone who can reach it gets every role)                      |
-| `EDR_DB_PATH`             | `data/edr.sqlite` | SQLite file for closed incidents, audit chains and reports (relative to the gateway's folder)                   |
-| `EDR_ALLOWED_ORIGINS`     | none              | Comma-separated extra browser origins allowed on the event stream                                               |
-| `EDR_AI_BASE_URL`         | none              | OpenAI-compatible endpoint, e.g. `https://api.openai.com/v1` or a local `http://127.0.0.1:11434/v1`             |
-| `EDR_AI_MODEL`            | none              | Model name sent to that endpoint                                                                                |
-| `EDR_AI_API_KEY`          | none              | API key, if the endpoint needs one. Read only by the gateway; never sent to the browser                         |
-| `EDR_AI_TIMEOUT_MS`       | `4000`            | Hard deadline per model call                                                                                    |
-| `EDR_AI_REASONING_EFFORT` | unset             | `low`, `medium` or `high`, sent as `reasoning_effort` for reasoning models such as gpt-oss; unset sends nothing |
+| Variable                  | Default           | Meaning                                                                                                                                                               |
+| ------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                    | `8787`            | Gateway port                                                                                                                                                          |
+| `HOST`                    | `127.0.0.1`       | Bind address. Accounts have no passwords, so a non-loopback address needs `EDR_ACCESS_CODE` (or `EDR_ALLOW_REMOTE=1`)                                                 |
+| `EDR_ACCESS_CODE`         | unset             | Shared code (12+ characters) every login must send. Set it whenever the gateway is reachable from the internet; 20 wrong codes in a minute lock login for that minute |
+| `EDR_ALLOW_REMOTE`        | unset             | Set to `1` to allow a non-loopback `HOST` without an access code (anyone who can reach it gets every role)                                                            |
+| `EDR_DB_PATH`             | `data/edr.sqlite` | SQLite file for closed incidents, audit chains and reports (relative to the gateway's folder)                                                                         |
+| `EDR_ALLOWED_ORIGINS`     | none              | Comma-separated browser origins of a separately hosted UI (e.g. `https://your-project.vercel.app`), allowed to call the API (CORS) and open the event stream          |
+| `EDR_AI_BASE_URL`         | none              | OpenAI-compatible endpoint, e.g. `https://api.openai.com/v1` or a local `http://127.0.0.1:11434/v1`                                                                   |
+| `EDR_AI_MODEL`            | none              | Model name sent to that endpoint                                                                                                                                      |
+| `EDR_AI_API_KEY`          | none              | API key, if the endpoint needs one. Read only by the gateway; never sent to the browser                                                                               |
+| `EDR_AI_TIMEOUT_MS`       | `4000`            | Hard deadline per model call                                                                                                                                          |
+| `EDR_AI_REASONING_EFFORT` | unset             | `low`, `medium` or `high`, sent as `reasoning_effort` for reasoning models such as gpt-oss; unset sends nothing                                                       |
 
 PowerShell example for one session, using GPT-OSS 120B on Groq (create a key at console.groq.com):
 
@@ -92,6 +93,23 @@ For a local model instead, set `EDR_AI_BASE_URL` to `http://127.0.0.1:11434/v1` 
 Groq's free tier allows about 8,000 tokens per minute for this model; one advice or Ask call uses roughly 1,000–2,000. When the limit is hit the gateway gets HTTP 429, labels the answer **Rules · model rate-limited** and stops calling the model until the provider's `retry-after` passes. If the model returns malformed JSON, the gateway retries once within the deadline before falling back to rules. With `low`, gpt-oss-120b sometimes wrote invalid numbers (`"confidence": 0. nine`) that Groq's JSON mode rejected; `medium` did not in our runs, so it is the suggested setting.
 
 `pnpm ai:eval` runs every preset to the approval step with the configured model, asks for on-scene advice and one operator question, and writes the result (source, fallback reason, latency, policy check, plan match, summary) to `experiments/results/ai-eval/`. Set `EDR_AI_EVAL_PACE_MS=9000` to stay under a free-tier limit.
+
+## Deploy (UI on Vercel, gateway on Render)
+
+The UI is a static build and can be hosted on Vercel. The gateway is a long-running server (the live mission is held in memory, events go out over a WebSocket, incidents go into SQLite), which Vercel's serverless functions cannot host, so it runs on Render. [`vercel.json`](vercel.json) and [`render.yaml`](render.yaml) hold the build and start settings.
+
+1. **Gateway on Render.** In the Render dashboard choose **New → Blueprint**, connect this GitHub repo and let it read `render.yaml`. When asked, fill in `EDR_ACCESS_CODE` (a code of 12 or more characters that you give to whoever should use the app), `EDR_AI_API_KEY` (your Groq key, optional: without it advice is rule-based) and, for now, any placeholder for `EDR_ALLOWED_ORIGINS`. After the deploy, open `https://<your-service>.onrender.com/api/health`; it should answer `{"ok":true,...}`.
+2. **UI on Vercel.** In Vercel choose **Add New → Project** and import the same repo. Keep the root directory as the repo root (`vercel.json` sets the commands). Under **Environment Variables** add `VITE_GATEWAY_URL` = the Render URL, e.g. `https://<your-service>.onrender.com` (no trailing slash), then deploy.
+3. **Allow the UI's origin.** Back on Render, set `EDR_ALLOWED_ORIGINS` to the Vercel URL exactly as the browser shows it, e.g. `https://<your-project>.vercel.app` (no trailing slash; separate several with commas) and save, which redeploys the gateway.
+4. Open the Vercel URL and enter the access code.
+
+Things to know:
+
+- `VITE_GATEWAY_URL` is baked into the UI at build time: after changing it, redeploy on Vercel. Without it the UI calls `/api` on its own origin, as in local development.
+- Vercel preview deployments get their own URLs; they can only reach the gateway if those origins are added to `EDR_ALLOWED_ORIGINS`.
+- One gateway runs one shared mission: everyone with the code sees and controls the same run.
+- On Render's free plan the service sleeps when idle, so the first visit after a pause can take up to a minute, and a running mission is lost. The free plan has no persistent disk, so stored incidents reset on each restart or deploy; for lasting history attach a disk on a paid plan and point `EDR_DB_PATH` at it.
+- Validated only as a local rehearsal (UI built with `VITE_GATEWAY_URL` and served from another origin, gateway started with the `render.yaml` start command on `0.0.0.0` with an access code; see [docs/VALIDATION.md](docs/VALIDATION.md)). It has not yet been deployed to Vercel or Render.
 
 ## How it works
 
@@ -127,30 +145,30 @@ The twin is a procedural industrial site under a high afternoon sun: crisp shado
 
 ### Accounts and sessions
 
-Three development accounts exist: Incident Commander (`ic-1`, can approve actuation and quarantine), Drone Operator (`op-1`) and Observer (`obs-1`, read only). They have no passwords and are for local use only. Sessions expire after 8 hours and end on logout. The event stream needs a single-use ticket from `POST /api/events/ticket`, so tokens never appear in URLs, and browser connections from other origins are refused.
+Three development accounts exist: Incident Commander (`ic-1`, can approve actuation and quarantine), Drone Operator (`op-1`) and Observer (`obs-1`, read only). They have no passwords of their own. Locally that is fine; a hosted gateway puts them behind one shared access code (`EDR_ACCESS_CODE`), and anyone with the code can pick any role. Sessions expire after 8 hours and end on logout. The event stream needs a single-use ticket from `POST /api/events/ticket`, so tokens never appear in URLs, and browser connections from other origins are refused unless listed in `EDR_ALLOWED_ORIGINS`.
 
 ### API
 
-All routes are under `/api`. Everything except the first three needs `Authorization: Bearer <token>`.
+All routes are under `/api`. Everything except the first four needs `Authorization: Bearer <token>`.
 
-| Method and path                           | Purpose                                                           |
-| ----------------------------------------- | ----------------------------------------------------------------- |
-| `GET /health`, `/accounts`, `/presets`    | Status, dev accounts and scenario presets (public)                |
-| `POST /auth/login`, `/auth/logout`        | Start or end a session                                            |
-| `POST /events/ticket`                     | Single-use ticket for `GET /events?ticket=...` (WebSocket)        |
-| `POST /missions`                          | Start a preset (`presetId`, `speed`, `handsFree`)                 |
-| `GET /missions/current`                   | Snapshot and events of the current mission                        |
-| `POST /missions/current/approve`          | Approve the recommendation (incident commander)                   |
-| `POST /missions/current/abort`            | Abort and recall (not observers)                                  |
-| `POST /commands`                          | Send a signed command to a drone                                  |
-| `POST /drones/:id/quarantine`             | Quarantine a drone (incident commander)                           |
-| `GET /incidents`                          | Stored incidents                                                  |
-| `GET /incidents/:id/export?fmt=json\|csv` | Hash-chained audit records                                        |
-| `GET /incidents/:id/report`               | Post-incident report (facts from the log + narrative)             |
-| `GET /ai/status`                          | Whether a model is configured                                     |
-| `GET /system/status`                      | AI provider host, model, key set or not, last call; PX4 link      |
-| `POST /ai/analyze`                        | Re-run on-scene analysis (not observers)                          |
-| `POST /ai/chat`                           | Ask a question about the mission (`question`, max 500 characters) |
+| Method and path                                        | Purpose                                                                           |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| `GET /health`, `/accounts`, `/presets`, `/auth/config` | Status, dev accounts, scenario presets, whether an access code is needed (public) |
+| `POST /auth/login`, `/auth/logout`                     | Start (`operatorId`, plus `accessCode` when one is set) or end a session          |
+| `POST /events/ticket`                                  | Single-use ticket for `GET /events?ticket=...` (WebSocket)                        |
+| `POST /missions`                                       | Start a preset (`presetId`, `speed`, `handsFree`)                                 |
+| `GET /missions/current`                                | Snapshot and events of the current mission                                        |
+| `POST /missions/current/approve`                       | Approve the recommendation (incident commander)                                   |
+| `POST /missions/current/abort`                         | Abort and recall (not observers)                                                  |
+| `POST /commands`                                       | Send a signed command to a drone                                                  |
+| `POST /drones/:id/quarantine`                          | Quarantine a drone (incident commander)                                           |
+| `GET /incidents`                                       | Stored incidents                                                                  |
+| `GET /incidents/:id/export?fmt=json\|csv`              | Hash-chained audit records                                                        |
+| `GET /incidents/:id/report`                            | Post-incident report (facts from the log + narrative)                             |
+| `GET /ai/status`                                       | Whether a model is configured                                                     |
+| `GET /system/status`                                   | AI provider host, model, key set or not, last call; PX4 link                      |
+| `POST /ai/analyze`                                     | Re-run on-scene analysis (not observers)                                          |
+| `POST /ai/chat`                                        | Ask a question about the mission (`question`, max 500 characters)                 |
 
 ## Repository layout
 
@@ -215,7 +233,7 @@ The node signs in as the viewer, so it can watch but never command. Run its test
 - In PX4 SITL only one drone is flown by PX4; the others use the built-in model. GNSS, visual-odometry and IMU readings for that drone are still synthesised from PX4's position, so GNSS-spoof attacks are not injected into PX4's own estimator. MAVLink signing is not used.
 - PX4's simulator needs spare CPU. On an overloaded VM (software-rendered browser 3D at high resolution plus screen recording) its simulated sensors dropped out and PX4 landed and disarmed itself. The core now treats a lost link, an unexpected disarm or a PX4 failsafe mode during a task as an autopilot fault and quarantines the drone, so the task is reassigned or the mission aborts safely.
 - Signing keys are derived from the scenario seed so runs are reproducible. Real deployments need keys generated and stored on each device.
-- Dev accounts have no passwords; the gateway refuses to listen beyond localhost unless `EDR_ALLOW_REMOTE=1` is set.
+- Dev accounts have no passwords of their own; the gateway refuses to listen beyond localhost unless `EDR_ACCESS_CODE` (or `EDR_ALLOW_REMOTE=1`) is set. The access code is one shared secret, not per-user accounts.
 - Peer ranging and direction finding are simulated as the true range, azimuth and elevation plus Gaussian noise (0.5 m and 0.5° by default). There is no radio model (multipath, dropouts, jamming), and `quorumK` or more colluding drones can still quarantine an honest one.
 - In the stock fire scenario the backup drone's tank is too low to dispatch, so a peer quarantine of the responder aborts the mission rather than reassigning it.
 

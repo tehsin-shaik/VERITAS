@@ -105,6 +105,10 @@ Run in Chromium on this VM with `EDR_PX4_DRONE=ER-02`:
 
 `sim/ros2_ws/src/edr_ros2` builds with `colcon build` on ROS 2 Humble (Ubuntu 22.04) and its 4 pytest tests for the message mapping pass under `colcon test`. Against a live gateway running the lying-drone preset, `ros2 topic list` showed all `/edr/...` topics, `/edr/mission/state` went IDLE → … → REASSIGNING → ABORTED, and `/edr/fleet` carried each drone's trust and status. That check was by hand; there is no automated ROS 2 integration test.
 
+## Hosted deployment (local rehearsal)
+
+The Vercel + Render setup was rehearsed on one Linux VM, not on Vercel or Render. The UI was built with `VITE_GATEWAY_URL=http://localhost:8790` and served by `vite preview` on port 4174, a different origin. The gateway ran with the `render.yaml` start command (`node --import tsx src/main.ts`) on `0.0.0.0:8790` with `EDR_ACCESS_CODE` set and `EDR_ALLOWED_ORIGINS=http://localhost:4174`. In Chromium the access-code screen appeared, a wrong code was refused, the right code signed in as the Incident Commander, CORS preflights returned 204, the event stream connected across origins and a GPS-spoof run reached the approval step. Gateway tests cover the access code, login throttling, CORS for allowed origins only, and refusing to bind beyond localhost without a code.
+
 ## Not validated yet
 
 - Real hardware, real PX4 flight controllers and real radios
@@ -116,3 +120,4 @@ Run in Chromium on this VM with `EDR_PX4_DRONE=ER-02`:
 - Drone camera and thermal views are synthetic: rendered from the twin's 3D scene (or a 2D sketch without it) with heat and smoke from simulated sensor values. Checked by eye in Chromium (software WebGL, Fast mode) on the fire scenario en route, on scene, mitigating and in thermal; HUD values and heat/smoke mapping are unit-tested. No perception model runs on these images
 - The live AI model was evaluated once per setting on GPT-OSS 120B on Groq only (see the table above); these are not success rates, and no other model or provider was tested
 - The advice and Ask panel were checked by hand in Chromium with rule-based output and with live GPT-OSS 120B output; the incident report view with rule-based output only
+- Real Vercel and Render deployments: `vercel.json` and `render.yaml` have not been run on either service; HTTPS/WSS through their proxies and Render's free-plan sleep are untested

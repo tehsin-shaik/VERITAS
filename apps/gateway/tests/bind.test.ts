@@ -12,4 +12,10 @@ describe("gateway bind address", () => {
       expect(() => assertSafeBind(host, false)).toThrow(/EDR_ALLOW_REMOTE/);
     expect(() => assertSafeBind("0.0.0.0", true)).not.toThrow();
   });
+
+  it("allows other addresses behind an access code of at least 12 characters", () => {
+    expect(() => assertSafeBind("0.0.0.0", false, "a-long-shared-code")).not.toThrow();
+    expect(() => assertSafeBind("0.0.0.0", false, "short")).toThrow(/at least 12/);
+    expect(() => assertSafeBind("127.0.0.1", false, "short")).toThrow(/at least 12/);
+  });
 });

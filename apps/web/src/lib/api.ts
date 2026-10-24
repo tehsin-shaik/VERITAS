@@ -34,6 +34,16 @@ export interface SystemStatus {
   eventClients: number;
 }
 
+/** Empty means same origin (the dev proxy); set VITE_GATEWAY_URL when the gateway is hosted elsewhere. */
+const GATEWAY = (import.meta.env.VITE_GATEWAY_URL ?? "").trim().replace(/\/+$/, "");
+
+/** WebSocket URL for the event stream, on the gateway's host. */
+export function eventsUrl(ticket: string): string {
+  const base = GATEWAY ? new URL(GATEWAY) : new URL(location.href);
+  const proto = base.protocol === "https:" ? "wss" : "ws";
+  return `${proto}://${base.host}/api/events?ticket=${encodeURIComponent(ticket)}`;
+}
+
 /** The browser holds only a session token. All signing happens in the gateway. */
 let token: string | null =
   typeof sessionStorage === "undefined" ? null : sessionStorage.getItem("edr.token");
@@ -55,7 +65,7 @@ async function send(
   if (body !== undefined) headers["content-type"] = "application/json";
   const init: RequestInit = { method, headers };
   if (body !== undefined) init.body = JSON.stringify(body);
-  const res = await fetch(`/api${path}`, init);
+  const res = await fetch(`${GATEWAY}/api${path}`, init);
   const saved = api.savedOperator();
   if (res.status === 401 && !retried && saved && !path.startsWith("/auth/")) {
     relogin ??= api.login(saved.id).finally(() => (relogin = null));
@@ -84,9 +94,18 @@ export const api = {
   incidents: () => call<IncidentSummary[]>("GET", "/incidents"),
   current: () =>
     call<{ snapshot: MissionSnapshot | null; events: MissionEvent[] }>("GET", "/missions/current"),
+  authConfig: () => call<{ accessCodeRequired: boolean }>("GET", "/auth/config"),
+  /** The shared access code of a hosted gateway, kept for this tab so expired sessions can sign in again. */
+  setAccessCode(code: string | null): void {
+    if (code) sessionStorage.setItem("edr.access", code);
+    else sessionStorage.removeItem("edr.access");
+  },
+  hasAccessCode: () => sessionStorage.getItem("edr.access") !== null,
   async login(operatorId: string): Promise<OperatorView> {
+    const accessCode = sessionStorage.getItem("edr.access");
     const r = await call<{ token: string; operator: OperatorView }>("POST", "/auth/login", {
       operatorId,
+      ...(accessCode ? { accessCode } : {}),
     });
     token = r.token;
     sessionStorage.setItem("edr.token", r.token);

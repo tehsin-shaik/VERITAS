@@ -6,7 +6,7 @@ import type {
   MissionSnapshot,
   ServerMessage,
 } from "@edr/protocol";
-import { api } from "../lib/api.js";
+import { api, eventsUrl } from "../lib/api.js";
 
 /** Everything the UI shows comes from the gateway's event stream; the browser keeps no other truth. */
 export interface MissionStore {
@@ -122,8 +122,7 @@ export function useMissionStore(): MissionStore {
         return again();
       }
       if (stopped) return;
-      const proto = location.protocol === "https:" ? "wss" : "ws";
-      ws = new WebSocket(`${proto}://${location.host}/api/events?ticket=${ticket}`);
+      ws = new WebSocket(eventsUrl(ticket));
       ws.onopen = () => {
         dispatch({ type: "connected", value: true });
         api.incidents().then(

@@ -4,7 +4,8 @@ import { assertSafeBind } from "./bind.js";
 
 const port = Number(process.env.PORT ?? 8787);
 const host = process.env.HOST ?? "127.0.0.1";
-assertSafeBind(host, process.env.EDR_ALLOW_REMOTE === "1");
+const accessCode = process.env.EDR_ACCESS_CODE?.trim() ?? "";
+assertSafeBind(host, process.env.EDR_ALLOW_REMOTE === "1", accessCode);
 // EDR_PX4_DRONE=ER-02 flies that drone on a PX4 SITL vehicle listening on localhost.
 const px4Drone = process.env.EDR_PX4_DRONE;
 let autopilot;
@@ -21,6 +22,7 @@ const app = buildApp({
   ...(autopilot ? { autopilot } : {}),
   logger: true,
   dbPath: process.env.EDR_DB_PATH ?? "data/edr.sqlite",
+  accessCode,
   allowedOrigins: (process.env.EDR_ALLOWED_ORIGINS ?? "")
     .split(",")
     .map((o) => o.trim())

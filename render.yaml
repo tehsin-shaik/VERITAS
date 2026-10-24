@@ -1,0 +1,28 @@
+# Render Blueprint for the gateway. The UI is hosted separately (see vercel.json).
+services:
+  - type: web
+    name: edr-gateway
+    runtime: node
+    plan: free
+    buildCommand: npx pnpm@11.21.0 install --frozen-lockfile
+    startCommand: cd apps/gateway && node --import tsx src/main.ts
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 24.19.0
+      - key: HOST
+        value: 0.0.0.0
+      # Shared code every login must present (12+ characters). Set it in the dashboard.
+      - key: EDR_ACCESS_CODE
+        sync: false
+      # The Vercel URL of the UI, e.g. https://your-project.vercel.app
+      - key: EDR_ALLOWED_ORIGINS
+        sync: false
+      - key: EDR_AI_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: EDR_AI_MODEL
+        value: openai/gpt-oss-120b
+      - key: EDR_AI_REASONING_EFFORT
+        value: medium
+      - key: EDR_AI_API_KEY
+        sync: false

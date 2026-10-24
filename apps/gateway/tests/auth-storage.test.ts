@@ -72,6 +72,59 @@ describe("access control", () => {
     allowed.terminate();
   });
 
+  it("requires the shared access code at login when one is set, and throttles wrong guesses", async () => {
+    app = buildApp({ ai: new AiAdvisor(null), accessCode: "correct-horse-battery" });
+    expect((await app.inject("/api/auth/config")).json()).toEqual({ accessCodeRequired: true });
+    const attempt = (accessCode?: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { operatorId: "ic-1", ...(accessCode ? { accessCode } : {}) },
+      });
+    expect((await attempt()).json()).toEqual({ error: "access code required" });
+    expect((await attempt("wrong")).statusCode).toBe(401);
+    const ok = await attempt("correct-horse-battery");
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().operator.id).toBe("ic-1");
+
+    for (let i = 0; i < 18; i++) await attempt("wrong");
+    expect((await attempt("correct-horse-battery")).statusCode).toBe(429);
+  });
+
+  it("needs no access code when none is set", async () => {
+    app = buildApp({ ai: new AiAdvisor(null) });
+    expect((await app.inject("/api/auth/config")).json()).toEqual({ accessCodeRequired: false });
+    expect((await login("obs-1")).authorization).toMatch(/^Bearer [0-9a-f]{48}$/);
+  });
+
+  it("answers CORS only for allowed origins", async () => {
+    app = buildApp({ ai: new AiAdvisor(null), allowedOrigins: ["https://ui.test"] });
+    const preflight = (origin: string) =>
+      app.inject({
+        method: "OPTIONS",
+        url: "/api/auth/login",
+        headers: {
+          origin,
+          "access-control-request-method": "POST",
+          "access-control-request-headers": "authorization, content-type",
+        },
+      });
+    const ok = await preflight("https://ui.test");
+    expect(ok.statusCode).toBe(204);
+    expect(ok.headers["access-control-allow-origin"]).toBe("https://ui.test");
+    expect(ok.headers["access-control-allow-headers"]).toContain("authorization");
+    const evil = await preflight("https://evil.test");
+    expect(evil.headers["access-control-allow-origin"]).toBeUndefined();
+
+    const read = await app.inject({ url: "/api/presets", headers: { origin: "https://ui.test" } });
+    expect(read.headers["access-control-allow-origin"]).toBe("https://ui.test");
+    const other = await app.inject({
+      url: "/api/presets",
+      headers: { origin: "https://evil.test" },
+    });
+    expect(other.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
   it("ends sessions on logout and after the token lifetime", async () => {
     app = buildApp({ ai: new AiAdvisor(null), tokenTtlMs: 100 });
     const ic = await login("ic-1");

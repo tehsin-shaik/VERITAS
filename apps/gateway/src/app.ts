@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import type {
@@ -29,6 +30,14 @@ const CommandBody = z.object({
 });
 const ChatBody = z.object({ question: z.string().trim().min(1).max(500) });
 
+const LoginBody = z.object({ operatorId: z.string(), accessCode: z.string().max(200).optional() });
+
+/** Failed access-code logins allowed per minute across all clients before login answers 429. */
+const MAX_FAILED_LOGINS_PER_MIN = 20;
+
+const digest = (s: string) => createHash("sha256").update(s).digest();
+const sameSecret = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
+
 function hostOf(origin: string): string | null {
   try {
     return new URL(origin).host;
@@ -44,8 +53,10 @@ export interface AppOptions {
   /** SQLite file for closed incidents; in-memory by default. */
   dbPath?: string;
   tokenTtlMs?: number;
-  /** Extra browser origins allowed on the event stream besides the gateway's own host. */
+  /** Browser origins (e.g. a separately hosted UI) allowed to call the API and open the event stream. */
   allowedOrigins?: readonly string[];
+  /** Shared code every login must present. Unset means the dev accounts sign in without one. */
+  accessCode?: string;
   /** Fly this drone on PX4 SITL in every mission; the link is re-anchored to its pad each time. */
   autopilot?: SessionOptions["autopilot"] & {
     useHome?(home: { x: number; y: number; z: number }): void;
@@ -60,6 +71,8 @@ export function buildApp(options: AppOptions = {}) {
   const store = new IncidentStore(options.dbPath);
   const reports = new Map<string, Promise<IncidentReport>>();
   const allowedOrigins = new Set(options.allowedOrigins ?? []);
+  const accessCode = options.accessCode ?? "";
+  let failedLogins: number[] = [];
   let current: MissionSession | null = null;
 
   const broadcast = (msg: ServerMessage) => {
@@ -113,6 +126,21 @@ export function buildApp(options: AppOptions = {}) {
       .reverse()
       .find((e) => e.type === "COMMAND_ACCEPTED" || e.type === "COMMAND_REJECTED");
 
+  /** CORS for a UI served from another origin, limited to the allowed list. */
+  app.addHook("onRequest", async (req, reply) => {
+    const origin = req.headers.origin;
+    if (!origin || !allowedOrigins.has(origin)) return;
+    void reply.header("access-control-allow-origin", origin).header("vary", "origin");
+    if (req.method === "OPTIONS") {
+      return reply
+        .code(204)
+        .header("access-control-allow-methods", "GET, POST, OPTIONS")
+        .header("access-control-allow-headers", "authorization, content-type")
+        .header("access-control-max-age", "600")
+        .send();
+    }
+  });
+
   app.register(websocket);
   app.register(
     async (api) => {
@@ -122,9 +150,23 @@ export function buildApp(options: AppOptions = {}) {
         PRESETS.map(({ id, title, summary, attacks }) => ({ id, title, summary, attacks })),
       );
 
+      api.get("/auth/config", async () => ({ accessCodeRequired: accessCode !== "" }));
+
       api.post("/auth/login", async (req, reply) => {
-        const body = z.object({ operatorId: z.string() }).safeParse(req.body);
-        const res = body.success ? sessions.login(body.data.operatorId) : null;
+        const body = LoginBody.safeParse(req.body);
+        if (!body.success) return reply.code(401).send({ error: "unknown account" });
+        if (accessCode) {
+          const now = Date.now();
+          failedLogins = failedLogins.filter((t) => now - t < 60_000);
+          if (failedLogins.length >= MAX_FAILED_LOGINS_PER_MIN) {
+            return reply.code(429).send({ error: "too many failed logins; try again in a minute" });
+          }
+          if (!sameSecret(body.data.accessCode ?? "", accessCode)) {
+            failedLogins.push(now);
+            return reply.code(401).send({ error: "access code required" });
+          }
+        }
+        const res = sessions.login(body.data.operatorId);
         return res ?? reply.code(401).send({ error: "unknown account" });
       });
 
