@@ -96,7 +96,7 @@ describe("dispatch with degraded trust", () => {
       })),
       s.incident,
     );
-    expect(ranking.find((r) => r.eligible)).toBeUndefined();
+    expect(ranking.find((r) => r.eligible)?.droneId).toBe("ER-05");
     expect(ranking.find((r) => r.droneId === "ER-02")?.reasons.join()).toMatch(/trust 79/);
   });
 });

@@ -206,7 +206,7 @@ Then, from this repo:
 
 ```bash
 pnpm sitl run sim/scenarios/solar-farm-inverter-fire.yaml     # flies ER-02 on PX4, records the run
-pnpm sitl replay sim/scenarios/solar-farm-inverter-fire.yaml sim/px4-sitl/runs/solar-farm-inverter-fire/sitl-run.json
+pnpm sitl replay sim/px4-sitl/runs/solar-farm-inverter-fire/scenario.yaml sim/px4-sitl/runs/solar-farm-inverter-fire/sitl-run.json
 EDR_PX4_DRONE=ER-02 pnpm dev                                  # the same in the command centre
 ```
 

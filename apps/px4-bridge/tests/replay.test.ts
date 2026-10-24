@@ -9,7 +9,8 @@ const run = `${root}sim/px4-sitl/runs/solar-farm-inverter-fire/`;
 
 describe("recorded PX4 SITL run", () => {
   it("replays to exactly the mission the live run produced", () => {
-    const scenario = loadScenarioFile(`${root}sim/scenarios/solar-farm-inverter-fire.yaml`);
+    // The fire scenario as it was when the run was recorded; later edits to it change the audit head.
+    const scenario = loadScenarioFile(`${run}scenario.yaml`);
     const rec = loadRecording(`${run}sitl-run.json`);
     const live = JSON.parse(readFileSync(`${run}summary.json`, "utf8")) as {
       outcome: string;

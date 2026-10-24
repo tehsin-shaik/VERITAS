@@ -50,7 +50,7 @@ export const PRESETS: readonly Preset[] = [
     id: "fire-peer-lie",
     title: "Inverter fire · lying drone",
     summary:
-      "The responder signs heartbeats with a false position; its peers' range and direction checks outvote it and it is quarantined",
+      "The responder signs heartbeats with a false position; its peers' range and direction checks outvote it, it is quarantined and the reserve takes over",
     scenario: "solar-farm-inverter-fire",
     attacks: ["peer-position-lie"],
   },

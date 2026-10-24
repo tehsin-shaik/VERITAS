@@ -5,11 +5,11 @@ import { attacked, loadScenario } from "./helpers.js";
 
 const withSwarm = (s: Scenario): Scenario => ({ ...s, swarm: SwarmConfig.parse({}) });
 const fire = () => withSwarm(loadScenario("solar-farm-inverter-fire"));
-/** The stock backup's tank is too low to dispatch, so fill it to exercise reassignment. */
-const fireWithBackup = (): Scenario => {
-  const s = fire();
-  return { ...s, drones: s.drones.map((d) => (d.id === "ER-03" ? { ...d, waterL: d.tankL } : d)) };
-};
+/** Without the reserve, the only other mist drone (ER-03) is below the tank gate. */
+const withoutReserve = (s: Scenario): Scenario => ({
+  ...s,
+  drones: s.drones.filter((d) => d.id !== "ER-05"),
+});
 const types = (e: MissionEngine) => e.events.map((x) => x.type);
 
 class LyingPosition extends MissionEngine {
@@ -47,7 +47,7 @@ class SmallLie extends MissionEngine {
 
 describe("swarm trust in the mission engine", () => {
   it("votes out a small lie using bearing, without discrediting the peers that saw it", () => {
-    const r = new SmallLie(fireWithBackup()).run();
+    const r = new SmallLie(fire()).run();
     expect(r.events.filter((e) => e.type === "ACCUSATION_REJECTED")).toEqual([]);
     expect(r.events.find((e) => e.type === "SWARM_QUORUM")?.data?.droneId).toBe("ER-02");
     expect(r.outcome).toBe("RESOLVED");
@@ -85,13 +85,13 @@ describe("swarm trust in the mission engine", () => {
   });
 
   it("quarantines a responder whose peers measure it away from its claimed position, then reassigns", () => {
-    const e = new LyingPosition(fireWithBackup());
+    const e = new LyingPosition(fire());
     const r = e.run();
     const vote = e.events.find((x) => x.type === "SWARM_QUORUM");
     expect(vote?.data?.droneId).toBe("ER-02");
     expect(types(e)).toContain("DRONE_QUARANTINED");
     expect(e.events.some((x) => x.type === "STATE" && x.data?.to === "REASSIGNING")).toBe(true);
-    expect(r.assignedDroneId).toBe("ER-03");
+    expect(r.assignedDroneId).toBe("ER-05");
     expect(r.outcome).toBe("RESOLVED");
   });
 
@@ -108,18 +108,18 @@ describe("swarm trust in the mission engine", () => {
   });
 
   it("takes the task off a responder that is discredited for false accusations", () => {
-    const e = new FalseAccuser(fireWithBackup());
+    const e = new FalseAccuser(fire());
     e.accuser = "ER-02";
     e.fromS = 20;
     const r = e.run();
     expect(e.events.find((x) => x.type === "DRONE_QUARANTINED")?.data?.droneId).toBe("ER-02");
     expect(e.events.some((x) => x.type === "STATE" && x.data?.to === "REASSIGNING")).toBe(true);
-    expect(r.assignedDroneId).toBe("ER-03");
+    expect(r.assignedDroneId).toBe("ER-05");
     expect(r.outcome).toBe("RESOLVED");
   });
 
   it("votes out a height lie using the elevation angle", () => {
-    const r = new HeightLie(fireWithBackup()).run();
+    const r = new HeightLie(fire()).run();
     expect(r.events.find((x) => x.type === "SWARM_QUORUM")?.data?.droneId).toBe("ER-02");
     expect(r.events.filter((x) => x.type === "ACCUSATION_REJECTED")).toEqual([]);
   });
@@ -143,9 +143,17 @@ describe("swarm trust in the mission engine", () => {
     expect(r.outcome).toBe("RESOLVED");
   });
 
-  it("votes out an enrolled drone that signs a false position, and aborts safely without a backup", () => {
+  it("votes out an enrolled drone that signs a false position and hands its task to the reserve", () => {
     const r = new MissionEngine(attacked("solar-farm-inverter-fire", "peer-position-lie")).run();
     expect(r.events.find((x) => x.type === "SWARM_QUORUM")?.data?.droneId).toBe("ER-02");
+    expect(r.security.swarmQuarantines).toBe(1);
+    expect(r.assignedDroneId).toBe("ER-05");
+    expect(r.outcome).toBe("RESOLVED");
+  });
+
+  it("aborts safely when the quarantined responder has no eligible backup", () => {
+    const s = withoutReserve(attacked("solar-farm-inverter-fire", "peer-position-lie"));
+    const r = new MissionEngine(s).run();
     expect(r.security.swarmQuarantines).toBe(1);
     expect(r.outcome).toBe("ABORTED");
     expect(r.events.at(-1)?.text).toMatch(/no eligible drone/);

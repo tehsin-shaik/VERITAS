@@ -275,6 +275,7 @@ export function Twin(props: {
 
     const desired = new THREE.Vector3();
     const focus = new THREE.Vector3();
+    const base = new THREE.Vector3();
     const siteMin = new THREE.Vector3(-800, 0, -800);
     const siteMax = new THREE.Vector3(800, 200, 800);
     let raf = 0;
@@ -439,9 +440,26 @@ export function Twin(props: {
           controls.target.copy(inc);
         }
         if (mode === "AUTO") {
-          focus.copy(follow ? follow.mesh.group.position : inc).lerp(inc, 0.5);
-          const ang = time * 0.05;
-          desired.set(focus.x - Math.cos(ang) * 150, 110, focus.z + Math.sin(ang) * 150);
+          if (!store.snapshot && drones.size > 0) {
+            // Idle preview: frame the parked fleet and the incident together.
+            base.set(0, 0, 0);
+            for (const d of drones.values()) base.add(d.mesh.group.position);
+            base.divideScalar(drones.size);
+            focus.copy(base).lerp(inc, 0.5);
+            const span = Math.max(150, base.distanceTo(inc));
+            // Look across the base-to-incident line so both sit side by side, with a gentle sway.
+            const ang = Math.atan2(inc.z - base.z, inc.x - base.x) + Math.PI / 2;
+            const sway = ang + Math.sin(time * 0.05) * 0.35;
+            desired.set(
+              focus.x + Math.cos(sway) * span * 0.95,
+              span * 0.55,
+              focus.z + Math.sin(sway) * span * 0.95,
+            );
+          } else {
+            focus.copy(follow ? follow.mesh.group.position : inc).lerp(inc, 0.5);
+            const ang = time * 0.05;
+            desired.set(focus.x - Math.cos(ang) * 150, 110, focus.z + Math.sin(ang) * 150);
+          }
           camera.position.lerp(desired, 0.02);
           controls.target.lerp(focus, 0.05);
         } else if (mode === "FOLLOW" && follow) {
