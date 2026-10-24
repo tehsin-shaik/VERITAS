@@ -8,6 +8,7 @@ import type {
   OperatorView,
   PresetView,
 } from "@edr/protocol";
+import { DEMO, DEMO_OPERATOR, demo } from "./demo.js";
 
 export interface SystemStatus {
   ai: {
@@ -88,7 +89,7 @@ export interface CheckView {
   detail?: string;
 }
 
-export const api = {
+const liveApi = {
   accounts: () => call<OperatorView[]>("GET", "/accounts"),
   presets: () => call<PresetView[]>("GET", "/presets"),
   incidents: () => call<IncidentSummary[]>("GET", "/incidents"),
@@ -146,11 +147,52 @@ export const api = {
   async download(runId: string, fmt: "json" | "csv"): Promise<void> {
     const res = await send("GET", `/incidents/${runId}/export?fmt=${fmt}`);
     if (!res.ok) throw new Error(`export failed (${res.status})`);
-    const url = URL.createObjectURL(await res.blob());
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${runId}-audit.${fmt}`;
-    a.click();
-    URL.revokeObjectURL(url);
+    saveFile(await res.blob(), `${runId}-audit.${fmt}`);
   },
 };
+
+function saveFile(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+const liveOnly = (what: string) => () =>
+  Promise.reject(new Error(`${what} needs the live gateway; this demo plays back recorded runs.`));
+
+/** The demo build answers from recordings; anything that would act on a drone needs the gateway. */
+const demoApi: Partial<typeof liveApi> = {
+  accounts: async () => [DEMO_OPERATOR],
+  presets: () => demo.presets(),
+  incidents: async () => demo.incidents(),
+  authConfig: async () => ({ accessCodeRequired: false }),
+  login: async () => DEMO_OPERATOR,
+  savedOperator: () => DEMO_OPERATOR,
+  start: (presetId, speed, handsFree) => demo.start(presetId, speed, handsFree),
+  approve: async () => demo.approve(),
+  abort: liveOnly("Abort / recall"),
+  command: liveOnly("Sending commands"),
+  quarantine: liveOnly("Quarantine"),
+  auditRecords: (async (runId: string) =>
+    JSON.parse(demo.recording(runId).auditJson)) as typeof liveApi.auditRecords,
+  aiStatus: async () => ({ configured: false, model: null, timeoutMs: 0 }),
+  systemStatus: liveOnly("System status"),
+  analyze: liveOnly("Analysis"),
+  ask: liveOnly("The advisor"),
+  report: async (runId) => demo.recording(runId).report,
+  eventsTicket: liveOnly("The event stream"),
+  logout: async () => undefined,
+  async download(runId, fmt) {
+    const r = demo.recording(runId);
+    const body = fmt === "csv" ? r.auditCsv : r.auditJson;
+    saveFile(
+      new Blob([body], { type: fmt === "csv" ? "text/csv" : "application/json" }),
+      `${runId}-audit.${fmt}`,
+    );
+  },
+};
+
+export const api: typeof liveApi = DEMO ? { ...liveApi, ...demoApi } : liveApi;

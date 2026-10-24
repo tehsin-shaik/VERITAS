@@ -35,20 +35,21 @@ Open http://localhost:5173. The UI signs in as the Incident Commander by default
 
 ## Commands
 
-| Command                                                                | What it does                                                                   |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `pnpm install`                                                         | Install all workspace packages                                                 |
-| `pnpm check`                                                           | Lint, format check, typecheck and tests; must pass before every commit         |
-| `pnpm test`                                                            | Tests only (all packages)                                                      |
-| `pnpm lint` / `pnpm format`                                            | ESLint / rewrite files with Prettier                                           |
-| `pnpm typecheck`                                                       | TypeScript in every package                                                    |
-| `pnpm dev`                                                             | Gateway (watch mode) and UI dev server together                                |
-| `pnpm --filter @edr/gateway start`                                     | Gateway only                                                                   |
-| `pnpm --filter @edr/web build`                                         | Production build of the UI into `apps/web/dist`                                |
-| `pnpm check:bundle`                                                    | Build the UI and fail if private-key material or signing code is in the bundle |
-| `pnpm sim <scenario.yaml> [--attack <attack.yaml>]... [--no-defenses]` | Run a scenario headless and write results to `experiments/results/`            |
-| `pnpm sitl run <scenario.yaml> [--drone ER-02] [--out DIR]`            | Fly the mission with one drone on a running PX4 SITL vehicle and record it     |
-| `pnpm sitl replay <scenario.yaml> <sitl-run.json>`                     | Re-run a recorded SITL run without PX4                                         |
+| Command                                                                | What it does                                                                                      |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `pnpm install`                                                         | Install all workspace packages                                                                    |
+| `pnpm check`                                                           | Lint, format check, typecheck and tests; must pass before every commit                            |
+| `pnpm test`                                                            | Tests only (all packages)                                                                         |
+| `pnpm lint` / `pnpm format`                                            | ESLint / rewrite files with Prettier                                                              |
+| `pnpm typecheck`                                                       | TypeScript in every package                                                                       |
+| `pnpm dev`                                                             | Gateway (watch mode) and UI dev server together                                                   |
+| `pnpm --filter @edr/gateway start`                                     | Gateway only                                                                                      |
+| `pnpm --filter @edr/web build`                                         | Production build of the UI into `apps/web/dist`                                                   |
+| `pnpm demo` / `pnpm build:demo`                                        | Record every preset and open (or build) the UI as a recorded demo                                 |
+| `pnpm check:bundle`                                                    | Build the demo UI, recordings included, and fail if private-key material or signing code is in it |
+| `pnpm sim <scenario.yaml> [--attack <attack.yaml>]... [--no-defenses]` | Run a scenario headless and write results to `experiments/results/`                               |
+| `pnpm sitl run <scenario.yaml> [--drone ER-02] [--out DIR]`            | Fly the mission with one drone on a running PX4 SITL vehicle and record it                        |
+| `pnpm sitl replay <scenario.yaml> <sitl-run.json>`                     | Re-run a recorded SITL run without PX4                                                            |
 
 Headless examples:
 
@@ -96,7 +97,9 @@ Groq's free tier allows about 8,000 tokens per minute for this model; one advice
 
 ## Deploy (UI on Vercel, gateway on Render)
 
-The UI is a static build and can be hosted on Vercel. The gateway is a long-running server (the live mission is held in memory, events go out over a WebSocket, incidents go into SQLite), which Vercel's serverless functions cannot host, so it runs on Render. [`vercel.json`](vercel.json) and [`render.yaml`](render.yaml) hold the build and start settings.
+The Vercel site opens as a **recorded demo**: `pnpm build:demo` runs every preset through the real mission engine (rule-based advice, `pnpm --filter @edr/gateway demo:record`) and the UI plays those recordings back in the browser, holding at the approval step until the viewer clicks Approve. It needs no gateway, access code or AI key; commands, Ask, abort and the AI model need the live gateway. A small **Live** link at the end of the tab bar (or `#live` on the URL) switches to the live app, which connects to the gateway below and asks for the access code. Locally, `pnpm demo` records and opens the demo on the dev server.
+
+The live UI is a static build too. The gateway is a long-running server (the live mission is held in memory, events go out over a WebSocket, incidents go into SQLite), which Vercel's serverless functions cannot host, so it runs on Render. [`vercel.json`](vercel.json) and [`render.yaml`](render.yaml) hold the build and start settings.
 
 1. **Gateway on Render.** In the Render dashboard choose **New → Blueprint**, connect this GitHub repo and let it read `render.yaml`. When asked, fill in `EDR_ACCESS_CODE` (a code of 12 or more characters that you give to whoever should use the app), `EDR_AI_API_KEY` (your Groq key, optional: without it advice is rule-based) and, for now, any placeholder for `EDR_ALLOWED_ORIGINS`. After the deploy, open `https://<your-service>.onrender.com/api/health`; it should answer `{"ok":true,...}`.
 2. **UI on Vercel.** In Vercel choose **Add New → Project** and import the same repo. Keep the root directory as the repo root (`vercel.json` sets the commands). Under **Environment Variables** add `VITE_GATEWAY_URL` = the Render URL, e.g. `https://<your-service>.onrender.com` (no trailing slash), then deploy.

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type {
   AiAdvice,
   AutopilotView,
+  IncidentSummary,
   MissionEvent,
   MissionSnapshot,
   ServerMessage,
@@ -22,17 +23,20 @@ export interface SessionOptions {
   advisor?: AiAdvisor | undefined;
   /** Fly one drone on this autopilot (PX4 SITL) instead of the built-in model. Forces speed 1. */
   autopilot?: { droneId: string; link: Autopilot } | undefined;
+  /** Fixed run id, for recordings that must come out the same every time. */
+  runId?: string | undefined;
 }
 
 /** One live mission: steps the engine on a wall-clock timer and fans out events. */
 export class MissionSession {
-  readonly runId = `RUN-${randomBytes(3).toString("hex").toUpperCase()}`;
+  readonly runId: string;
   readonly engine: MissionEngine;
   readonly speed: number;
   readonly handsFree: boolean;
   advice: AiAdvice | null = null;
   private readonly advisor: AiAdvisor | null;
   private timer: NodeJS.Timeout | null = null;
+  private running = false;
   private watch: NodeJS.Timeout | null = null;
   private sent = 0;
   private advising = false;
@@ -45,6 +49,7 @@ export class MissionSession {
     private readonly onClose: (session: MissionSession) => void,
     options: SessionOptions = {},
   ) {
+    this.runId = options.runId ?? `RUN-${randomBytes(3).toString("hex").toUpperCase()}`;
     // PX4 SITL runs in real time, so the mission clock cannot be sped up.
     this.speed = options.autopilot ? 1 : (options.speed ?? 1);
     this.handsFree = options.handsFree ?? false;
@@ -59,7 +64,10 @@ export class MissionSession {
     });
   }
 
-  start(): void {
+  /** Step on a wall-clock timer, or (manual) leave stepping to the caller via tick(). */
+  start(opts: { manual?: boolean } = {}): void {
+    this.running = true;
+    if (opts.manual) return;
     const ms = 1000 / (this.engine.scenario.tickHz * this.speed);
     this.timer = setInterval(() => this.tick(), ms);
   }
@@ -67,6 +75,7 @@ export class MissionSession {
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.running = false;
   }
 
   /** Stop and drop late advice; used when another mission replaces this one. */
@@ -88,7 +97,7 @@ export class MissionSession {
       const advice = await adviseOnScene(this.advisor, this.engine, this.runId);
       if (this.disposed) return null;
       this.advice = advice;
-      if (this.timer) {
+      if (this.running) {
         const who = advice.source === "LIVE" ? "AI" : "Rule-based";
         this.engine.recordAdvice(`${who} advice: ${advice.summary}`, adviceEventData(advice));
       }
@@ -117,7 +126,7 @@ export class MissionSession {
       if (event.type === "RECOMMENDATION") void this.requestAdvice();
     }
     this.broadcast({ type: "frame", snapshot: this.snapshot() });
-    if (this.engine.machine.terminal && this.timer) {
+    if (this.engine.machine.terminal && this.running) {
       this.stop();
       this.onClose(this);
       // The autopilot keeps flying (returning home) after the mission closes; keep its card live.
@@ -216,4 +225,34 @@ export class MissionSession {
       heartbeatAgeS: st.heartbeatAgeS === null ? null : r1(st.heartbeatAgeS),
     };
   }
+}
+
+/** What is stored and shown for a closed mission. */
+export function incidentSummary(s: MissionSession): IncidentSummary {
+  const r = s.engine.result();
+  const unit = s.snapshot().drones.find((d) => d.id === r.assignedDroneId);
+  const sec = r.security;
+  return {
+    runId: s.runId,
+    presetId: s.preset.id,
+    title: s.preset.title,
+    incidentId: s.engine.scenario.incident.id,
+    outcome: r.outcome,
+    closedAtS: r.closedAtS,
+    responseTimeS: r.responseTimeS,
+    events: r.events.length,
+    auditHead: r.auditHead,
+    unitId: r.assignedDroneId,
+    finalTrust: unit ? Math.round(unit.trust) : null,
+    batteryPct: unit ? Math.round(unit.batteryPct) : null,
+    attacksStopped:
+      (sec.detections.length ? 1 : 0) +
+      sec.commandsRejected +
+      (sec.telemetryRejected ? 1 : 0) +
+      (sec.heartbeatsRejected ? 1 : 0) +
+      sec.swarmQuarantines +
+      (sec.accusationsRejected ? 1 : 0),
+    waterUsedL: r.waterUsedL,
+    adviceSource: s.advice?.source ?? null,
+  };
 }

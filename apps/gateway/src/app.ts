@@ -1,19 +1,13 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
-import type {
-  AiAnswer,
-  IncidentReport,
-  IncidentSummary,
-  OperatorView,
-  ServerMessage,
-} from "@edr/protocol";
+import type { AiAnswer, IncidentReport, OperatorView, ServerMessage } from "@edr/protocol";
 import { CommandParams, CommandType } from "@edr/protocol";
 import { auditToCsv, auditToJson } from "@edr/core";
 import { z } from "zod";
 import { AiAdvisor, AnswerSchema, buildReport, chatPrompt, ruleAnswer } from "./ai/index.js";
 import { PRESETS, presetScenario } from "./presets.js";
-import { MissionSession, type SessionOptions } from "./session.js";
+import { incidentSummary, MissionSession, type SessionOptions } from "./session.js";
 import { ACCOUNTS, Sessions } from "./signing/accounts.js";
 import { IncidentStore } from "./store/db.js";
 
@@ -81,32 +75,7 @@ export function buildApp(options: AppOptions = {}) {
   };
 
   const close = (s: MissionSession) => {
-    const r = s.engine.result();
-    const unit = s.snapshot().drones.find((d) => d.id === r.assignedDroneId);
-    const sec = r.security;
-    const summary: IncidentSummary = {
-      runId: s.runId,
-      presetId: s.preset.id,
-      title: s.preset.title,
-      incidentId: s.engine.scenario.incident.id,
-      outcome: r.outcome,
-      closedAtS: r.closedAtS,
-      responseTimeS: r.responseTimeS,
-      events: r.events.length,
-      auditHead: r.auditHead,
-      unitId: r.assignedDroneId,
-      finalTrust: unit ? Math.round(unit.trust) : null,
-      batteryPct: unit ? Math.round(unit.batteryPct) : null,
-      attacksStopped:
-        (sec.detections.length ? 1 : 0) +
-        sec.commandsRejected +
-        (sec.telemetryRejected ? 1 : 0) +
-        (sec.heartbeatsRejected ? 1 : 0) +
-        sec.swarmQuarantines +
-        (sec.accusationsRejected ? 1 : 0),
-      waterUsedL: r.waterUsedL,
-      adviceSource: s.advice?.source ?? null,
-    };
+    const summary = incidentSummary(s);
     store.save(summary, s.engine.audit.records);
     broadcast({ type: "closed", incident: summary });
   };

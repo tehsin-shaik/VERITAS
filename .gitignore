@@ -6,6 +6,7 @@ __pycache__/
 # build output
 dist/
 build/
+apps/web/public/demo/
 coverage/
 *.tsbuildinfo
 

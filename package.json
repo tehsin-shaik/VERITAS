@@ -17,8 +17,10 @@
     "sim": "tsx packages/core/src/cli/run-scenario.ts",
     "sitl": "pnpm --filter @edr/px4-bridge sitl",
     "ai:eval": "pnpm --filter @edr/gateway ai:eval",
-    "check:bundle": "pnpm --filter @edr/web build && node scripts/check-web-bundle.mjs",
-    "dev": "pnpm --parallel --filter @edr/gateway --filter @edr/web dev"
+    "check:bundle": "pnpm build:demo && node scripts/check-web-bundle.mjs",
+    "dev": "pnpm --parallel --filter @edr/gateway --filter @edr/web dev",
+    "demo": "pnpm --filter @edr/gateway demo:record && pnpm --filter @edr/web dev:demo",
+    "build:demo": "pnpm --filter @edr/gateway demo:record && pnpm --filter @edr/web build:demo"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

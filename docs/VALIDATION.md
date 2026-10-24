@@ -109,6 +109,10 @@ Run in Chromium on this VM with `EDR_PX4_DRONE=ER-02`:
 
 The Vercel + Render setup was rehearsed on one Linux VM, not on Vercel or Render. The UI was built with `VITE_GATEWAY_URL=http://localhost:8790` and served by `vite preview` on port 4174, a different origin. The gateway ran with the `render.yaml` start command (`node --import tsx src/main.ts`) on `0.0.0.0:8790` with `EDR_ACCESS_CODE` set and `EDR_ALLOWED_ORIGINS=http://localhost:4174`. In Chromium the access-code screen appeared, a wrong code was refused, the right code signed in as the Incident Commander, CORS preflights returned 204, the event stream connected across origins and a GPS-spoof run reached the approval step. Gateway tests cover the access code, login throttling, CORS for allowed origins only, and refusing to bind beyond localhost without a code.
 
+## Recorded demo (static build)
+
+The demo recordings come from the real mission engine, rule-based advice and the gateway's own message stream, with the incident commander approving the moment approval is asked for; frames are kept at 5 Hz. Recording twice gives identical files apart from the report timestamp. A unit test covers the player holding at the approval and resuming on Approve. Checked by hand in Chromium on a local `vite preview` of the demo build: GPS-spoof run at ×4, approval, resolved, incident export and report. The demo does not show live AI output, and its approval only resumes a recording; it is not a run of the engine in the browser.
+
 ## Not validated yet
 
 - Real hardware, real PX4 flight controllers and real radios

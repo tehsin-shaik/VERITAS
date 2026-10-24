@@ -12,6 +12,7 @@ import { AnalyticsPage } from "./pages/AnalyticsPage.js";
 import { SystemPage } from "./pages/SystemPage.js";
 import { fmtT } from "./lib/mission.js";
 import { AccessGate } from "./components/AccessGate.js";
+import { DEMO, DEMO_BUILD } from "./lib/demo.js";
 
 const TABS = ["Command", "Incidents", "Fleet", "Security", "Analytics", "System"] as const;
 type Tab = (typeof TABS)[number];
@@ -132,11 +133,15 @@ export function App() {
           </div>
         </div>
         <div className="status-strip">
-          <Status
-            tone={store.connected ? "ok" : "crit"}
-            k="Gateway"
-            v={store.connected ? "live" : "offline"}
-          />
+          {DEMO ? (
+            <Status tone="info" k="Mode" v="recorded demo" />
+          ) : (
+            <Status
+              tone={store.connected ? "ok" : "crit"}
+              k="Gateway"
+              v={store.connected ? "live" : "offline"}
+            />
+          )}
           <Status tone="info" k="Source" v={s?.source === "PX4_SITL" ? "PX4 SITL" : "simulation"} />
           {ai && (
             <Status
@@ -165,6 +170,7 @@ export function App() {
             value={operator?.id ?? ""}
             onChange={async (e) => setOperator(await api.login(e.target.value))}
             aria-label="Signed-in operator"
+            disabled={DEMO}
           >
             {accounts.map((a) => (
               <option key={a.id} value={a.id}>
@@ -223,13 +229,38 @@ export function App() {
           <button
             className="danger-outline"
             onClick={abort}
-            disabled={!s || s.terminal || operator?.role === "VIEWER"}
+            disabled={DEMO || !s || s.terminal || operator?.role === "VIEWER"}
+            title={DEMO ? "Needs the live gateway" : undefined}
           >
             Abort / recall
           </button>
           <span className="clock">T+{fmtT(s?.t ?? 0)}</span>
+          {DEMO_BUILD && (
+            <a
+              className="mode-link"
+              href={DEMO ? "#live" : "#"}
+              title={
+                DEMO
+                  ? "Connect to the live gateway (access code needed)"
+                  : "Back to the recorded demo"
+              }
+              onClick={(e) => {
+                e.preventDefault();
+                location.hash = DEMO ? "live" : "";
+                location.reload();
+              }}
+            >
+              {DEMO ? "Live" : "Demo"}
+            </a>
+          )}
         </div>
       </nav>
+      {DEMO && (
+        <div className="demo-note">
+          Recorded demo: real scenario runs with rule-based advice, replayed in your browser. It
+          waits for your approval; commands, Ask and the AI model need the live gateway.
+        </div>
+      )}
       {error && <div className="banner">{error}</div>}
 
       <main>

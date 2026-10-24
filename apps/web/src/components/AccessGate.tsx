@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Logo } from "./ui.js";
+import { DEMO_BUILD } from "../lib/demo.js";
 
 /** Shown when a hosted gateway requires its shared access code before any account can sign in. */
 export function AccessGate(props: { onCode(code: string): Promise<void> }) {
@@ -47,6 +48,19 @@ export function AccessGate(props: { onCode(code: string): Promise<void> }) {
           {busy ? "Checking…" : "Enter"}
         </button>
         <p className="gate-note">This gateway is shared; ask its owner for the code.</p>
+        {DEMO_BUILD && (
+          <a
+            className="gate-note"
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              location.hash = "";
+              location.reload();
+            }}
+          >
+            Back to the recorded demo
+          </a>
+        )}
       </form>
     </div>
   );

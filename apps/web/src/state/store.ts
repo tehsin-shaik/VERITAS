@@ -7,6 +7,7 @@ import type {
   ServerMessage,
 } from "@edr/protocol";
 import { api, eventsUrl } from "../lib/api.js";
+import { DEMO, demo } from "../lib/demo.js";
 
 /** Everything the UI shows comes from the gateway's event stream; the browser keeps no other truth. */
 export interface MissionStore {
@@ -107,6 +108,13 @@ export function reduce(s: MissionStore, a: Action): MissionStore {
 export function useMissionStore(): MissionStore {
   const [store, dispatch] = useReducer(reduce, initialStore);
   useEffect(() => {
+    if (DEMO) {
+      demo.listener = dispatch;
+      return () => {
+        demo.listener = null;
+        demo.stop();
+      };
+    }
     let ws: WebSocket | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
