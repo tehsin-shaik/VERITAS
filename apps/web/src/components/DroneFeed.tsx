@@ -57,12 +57,17 @@ function text(
   x: number,
   y: number,
   align: CanvasTextAlign,
+  color = "rgba(235,245,255,0.95)",
 ) {
+  ctx.save();
   ctx.textAlign = align;
-  ctx.fillStyle = "rgba(0,0,0,0.55)";
-  ctx.fillText(s, x + 1, y + 1);
-  ctx.fillStyle = "rgba(235,245,255,0.92)";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "rgba(0,0,0,0.75)";
+  ctx.strokeText(s, x, y);
+  ctx.fillStyle = color;
   ctx.fillText(s, x, y);
+  ctx.restore();
 }
 
 /**
@@ -183,12 +188,13 @@ export function DroneFeed(props: { snapshot: MissionSnapshot | null }) {
         const b = Math.max(14, r * 1.2);
         ctx.strokeStyle = hot ? "rgba(248,113,113,0.95)" : "rgba(125,211,252,0.95)";
         brackets(ctx, target.x - b, target.y - b, b * 2, b * 2);
-        ctx.fillStyle = ctx.strokeStyle;
-        ctx.textAlign = "left";
-        ctx.fillText(
+        text(
+          ctx,
           temp && hot ? `TGT ${temp.value.toFixed(0)} °C` : "TGT",
           target.x - b,
-          target.y - b - 4,
+          target.y - b - 5,
+          "left",
+          hot ? "#fca5a5" : "#bae6fd",
         );
       }
       const ro = readout(d, s, prev.current, frame ? frame.headingDeg : null);
@@ -236,7 +242,7 @@ export function DroneFeed(props: { snapshot: MissionSnapshot | null }) {
             </button>
           ))}
         </div>
-        <span className="mono">
+        <span className="feed-note">
           {mode === "THERMAL" && temp
             ? `incident ${temp.value.toFixed(1)} °C`
             : "drawn from the sim"}

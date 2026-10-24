@@ -18,6 +18,7 @@ import {
   navSource,
   trustTone,
 } from "../lib/mission.js";
+import { fmtReading, humanText } from "../lib/wording.js";
 
 /** three.js is most of the bundle; load it only when the twin is shown. */
 const Twin = lazy(() => import("../twin/Twin.js").then((m) => ({ default: m.Twin })));
@@ -115,8 +116,8 @@ export function CommandPage(props: {
                         </span>
                       </span>
                       <Meter value={x.batteryPct} tone={x.batteryPct > 45 ? "ok" : "crit"} />
-                      <span className="mono">{Math.round(x.batteryPct)}</span>
-                      <span className={`mono ${trustTone(x.trust)}`}>
+                      <span className="num">{Math.round(x.batteryPct)}</span>
+                      <span className={`num ${trustTone(x.trust)}`}>
                         trust {Math.round(x.trust)}
                       </span>
                     </button>
@@ -147,7 +148,7 @@ export function CommandPage(props: {
                         : "ok"
                   }
                 >
-                  {active ? s.incident.severity : s.state === "ABORTED" ? "ABORTED" : "CLOSED"}
+                  {active ? s.incident.severity : s.state.replaceAll("_", " ")}
                 </Badge>
               </span>
             )
@@ -179,10 +180,7 @@ export function CommandPage(props: {
                 {s.sensors.map((x) => (
                   <div key={x.id} className={`sensor ${x.value >= x.alarmAt ? "alarm" : ""}`}>
                     <span>{x.label}</span>
-                    <strong>
-                      {x.value}
-                      {x.unit}
-                    </strong>
+                    <strong>{fmtReading(x.value, x.unit)}</strong>
                     <Spark points={sensorHistory[x.id] ?? []} alarmAt={x.alarmAt} />
                   </div>
                 ))}
@@ -195,11 +193,7 @@ export function CommandPage(props: {
 
         <Card
           title="Recommendation"
-          hint={
-            advice?.source === "LIVE"
-              ? "AI-assisted analysis · requires human authorization"
-              : "Rule-based analysis · requires human authorization"
-          }
+          hint={advice?.source === "LIVE" ? "AI-assisted analysis" : "Rule-based analysis"}
           className={awaiting ? "attention" : ""}
         >
           {s && recommendation ? (
@@ -237,7 +231,7 @@ export function CommandPage(props: {
               {error && <p className="error">{error}</p>}
               {verdict && (
                 <>
-                  <p className="muted small">Last command: {verdict.text}</p>
+                  <p className="muted small">Last command: {humanText(verdict.text)}</p>
                   <Checks checks={checksOf(verdict)} />
                 </>
               )}

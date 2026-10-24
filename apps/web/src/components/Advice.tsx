@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { AiAdvice, AiAnswer, AiMeta } from "@edr/protocol";
 import { api } from "../lib/api.js";
+import { commandLabel } from "../lib/wording.js";
 import { Badge, Meter } from "./ui.js";
 
 const REASON: Record<string, string> = {
@@ -50,8 +51,7 @@ export function AdviceBlock(props: { advice: AiAdvice }) {
       </ul>
       {s && (
         <p className={`small ${a.policy.ok ? "" : "crit"}`}>
-          Suggests {s.type}
-          {Object.keys(s.params).length ? ` ${JSON.stringify(s.params)}` : ""} ·{" "}
+          Suggests {commandLabel(s.type, s.params)} ·{" "}
           {a.policy.ok ? "passes safety policy" : `blocked by policy: ${a.policy.reason}`}
           {!a.matchesPlan && " · differs from the plan; approval runs the plan below"}
         </p>

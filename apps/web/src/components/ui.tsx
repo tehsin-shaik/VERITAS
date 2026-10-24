@@ -21,6 +21,36 @@ export function Card(props: {
   );
 }
 
+/** Drone mark: four rotors, arms meeting each rotor rim, a solid body. Colour from CSS. */
+export function Logo() {
+  return (
+    <svg className="logo" viewBox="0 0 32 32" fill="none" stroke="currentColor" aria-hidden="true">
+      <g strokeWidth="2">
+        <circle cx="8.5" cy="8.5" r="4.5" />
+        <circle cx="23.5" cy="8.5" r="4.5" />
+        <circle cx="8.5" cy="23.5" r="4.5" />
+        <circle cx="23.5" cy="23.5" r="4.5" />
+        <path d="M11.7 11.7 20.3 20.3M20.3 11.7 11.7 20.3" strokeLinecap="round" />
+      </g>
+      <rect x="12.5" y="12.5" width="7" height="7" rx="2" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+/** One item of the header status strip: a coloured dot, a label and a value. */
+export function Status(props: {
+  tone: "ok" | "warn" | "crit" | "info" | "muted";
+  k: string;
+  v: ReactNode;
+}) {
+  return (
+    <span className={`sx ${props.tone}`}>
+      <span className="sx-k">{props.k}</span>
+      <span className="sx-v">{props.v}</span>
+    </span>
+  );
+}
+
 export function Badge(props: {
   tone?: "ok" | "warn" | "crit" | "info" | "muted";
   children: ReactNode;

@@ -3,7 +3,7 @@ import type { OperatorView, PresetView } from "@edr/protocol";
 import { useMissionStore } from "./state/store.js";
 import { api } from "./lib/api.js";
 import { assignedDrone } from "./lib/mission.js";
-import { Badge } from "./components/ui.js";
+import { Logo, Status } from "./components/ui.js";
 import { CommandPage } from "./pages/CommandPage.js";
 import { FleetPage } from "./pages/FleetPage.js";
 import { SecurityPage } from "./pages/SecurityPage.js";
@@ -51,9 +51,12 @@ export function App() {
     ? s.drones.filter((x) => x.status === "READY" || x.status === "ASSIGNED").length
     : 0;
 
-  const securityCount = store.events.filter(
-    (e) => e.kind === "SECURITY" && e.severity !== "OK",
-  ).length;
+  const alerts = store.events.filter(
+    (e) => e.kind === "SECURITY" && (e.severity === "WARN" || e.severity === "CRIT"),
+  );
+  const securityCount = alerts.length;
+  const unreadCrit =
+    Boolean(s && !s.terminal) && alerts.slice(securitySeen).some((e) => e.severity === "CRIT");
   const unread = tab === "Security" ? 0 : Math.max(0, securityCount - securitySeen);
   useEffect(() => {
     if (tab === "Security") setSecuritySeen(securityCount);
@@ -85,33 +88,39 @@ export function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand">
-          <img src="/favicon.svg" alt="" />
+          <Logo />
           <div>
             <strong>Emergency Drone Response</strong>
             <span>Detect · verify · respond</span>
           </div>
         </div>
-        <div className="status">
-          <Badge tone={store.connected ? "ok" : "crit"}>
-            {store.connected ? "Gateway live" : "Gateway offline"}
-          </Badge>
-          <Badge tone={s?.source === "PX4_SITL" ? "info" : "muted"}>
-            {s?.source === "PX4_SITL" ? "Source: PX4 SITL" : "Source: simulation"}
-          </Badge>
+        <div className="status-strip">
+          <Status
+            tone={store.connected ? "ok" : "crit"}
+            k="Gateway"
+            v={store.connected ? "live" : "offline"}
+          />
+          <Status tone="info" k="Source" v={s?.source === "PX4_SITL" ? "PX4 SITL" : "simulation"} />
           {ai && (
-            <Badge tone={ai.configured ? "info" : "muted"}>
-              {ai.configured ? `Advisor: ${ai.model}` : "Advisor: rules only"}
-            </Badge>
+            <Status
+              tone={ai.configured ? "info" : "muted"}
+              k="Advisor"
+              v={ai.configured ? (ai.model ?? "model") : "rules only"}
+            />
           )}
           {s && (
-            <Badge tone={ready >= 2 ? "ok" : "warn"}>
-              Fleet {ready}/{s.drones.length} ready
-            </Badge>
+            <Status
+              tone={ready >= 2 ? "ok" : "warn"}
+              k="Fleet"
+              v={`${ready}/${s.drones.length} ready`}
+            />
           )}
           {d && (
-            <Badge tone={d.trust >= 80 ? "ok" : d.trust >= 70 ? "warn" : "crit"}>
-              Trust {Math.round(d.trust)}
-            </Badge>
+            <Status
+              tone={d.trust >= 80 ? "ok" : d.trust >= 70 ? "warn" : "crit"}
+              k={`${d.id} trust`}
+              v={Math.round(d.trust)}
+            />
           )}
         </div>
         <label className="operator">
@@ -133,7 +142,9 @@ export function App() {
         {TABS.map((t) => (
           <button key={t} className={t === tab ? "active" : ""} onClick={() => setTab(t)}>
             {t}
-            {t === "Security" && unread > 0 && <span className="tab-count">{unread}</span>}
+            {t === "Security" && unread > 0 && (
+              <span className={`tab-count ${unreadCrit ? "crit" : "warn"}`}>{unread}</span>
+            )}
           </button>
         ))}
         <div className="run-controls">

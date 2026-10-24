@@ -1,4 +1,5 @@
 import type { CheckRow } from "../lib/mission.js";
+import { capitalize } from "../lib/wording.js";
 
 const LABEL: Record<string, string> = {
   KEY: "Key enrolled and bound to issuer",
@@ -16,8 +17,9 @@ export function Checks(props: { checks: CheckRow[] }) {
         <li key={c.name} className={c.status.toLowerCase()}>
           <span className="check-dot" />
           <span className="check-name">{c.name}</span>
-          <span className="check-label">{LABEL[c.name] ?? ""}</span>
-          {c.status !== "PASS" && <span className="check-detail">{c.detail ?? c.status}</span>}
+          <span className="check-label">
+            {c.status === "FAIL" && c.detail ? capitalize(c.detail) : (LABEL[c.name] ?? "")}
+          </span>
         </li>
       ))}
     </ul>

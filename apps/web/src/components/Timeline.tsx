@@ -1,5 +1,6 @@
 import type { MissionEvent } from "@edr/protocol";
 import { fmtT } from "../lib/mission.js";
+import { humanText } from "../lib/wording.js";
 import { Empty } from "./ui.js";
 
 const TONE: Record<string, string> = { OK: "ok", WARN: "warn", CRIT: "crit", INFO: "info" };
@@ -25,7 +26,9 @@ export function Timeline(props: {
         <li key={e.seq} className={TONE[e.severity]}>
           <span className="tl-time">{fmtT(e.t)}</span>
           <span className={`tl-kind k-${e.kind.toLowerCase()}`}>{e.kind}</span>
-          <span className="tl-text">{e.text}</span>
+          <span className="tl-text" title={e.text}>
+            {humanText(e.text)}
+          </span>
         </li>
       ))}
     </ol>

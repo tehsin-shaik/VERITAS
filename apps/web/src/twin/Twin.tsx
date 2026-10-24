@@ -21,6 +21,8 @@ import { fmtT } from "../lib/mission.js";
 /** Sim frame is x east, y north, z up; three.js is y up. */
 const toThree = (p: { x: number; y: number; z: number }) => new THREE.Vector3(p.x, p.z, -p.y);
 const DRONE_SCALE = 4;
+/** Below this the nav estimate is as good as the true position, so the error is not tagged. */
+const NAV_TAG_MIN_M = 5;
 export type CameraMode = "AUTO" | "ORBIT" | "FOLLOW" | "TOP";
 
 function label(cls: string): CSS2DObject {
@@ -208,7 +210,6 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
     const exclusion = ring(1, "#f87171", 0.22, true);
     const assetTag = label("lbl-asset");
     const exclusionTag = label("lbl-crit");
-    const navTag = label("lbl-nav");
     const ghost = makeDrone("#fbbf24", true);
     ghost.group.scale.setScalar(DRONE_SCALE);
     const ghostRing = ring(1, "#fbbf24", 0.8);
@@ -222,7 +223,6 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
       exclusion,
       assetTag,
       exclusionTag,
-      navTag,
       ghost.group,
       ghostRing,
       ghostTag,
@@ -313,7 +313,7 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
         exclusion.position.copy(hazard.position);
         exclusion.scale.setScalar(exclusionR);
         hazard.visible = exclusion.visible = exclusionTag.visible = active;
-        assetTag.position.set(inc.x, 22, inc.z);
+        assetTag.position.set(inc.x, 1, inc.z);
         setText(assetTag, `${s.incident.assetName}${s.incident.energized ? " · energized" : ""}`);
         exclusionTag.position.set(inc.x + exclusionR * 0.7, 2, inc.z + exclusionR * 0.7);
         setText(exclusionTag, `EXCLUSION ${Math.round(exclusionR)} m`);
@@ -360,7 +360,12 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
             ring.scale.setScalar(1 + 0.15 * Math.sin(time * 4));
           }
           m.mesh.spin(d.airborne ? time * 40 : 0);
-          setText(m.tag, `${d.id} · ${droneActivity(d, s)}`);
+          const navErr = Math.hypot(d.nav.x - d.pos.x, d.nav.y - d.pos.y);
+          const navLine =
+            d.id === s.assignedId && d.airborne && navErr >= NAV_TAG_MIN_M
+              ? `\nNAV ±${navErr.toFixed(1)} m · ${d.gnssIsolated ? "VO + IMU" : "GNSS fused"}`
+              : "";
+          setText(m.tag, `${d.id} · ${droneActivity(d, s)}${navLine}`);
           m.tag.element.dataset.tone =
             d.status === "QUARANTINED" ? "crit" : d.id === s.assignedId ? "info" : "muted";
           if (s.t !== linesAt) {
@@ -392,15 +397,6 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
 
         linesAt = s.t;
         const a = s.drones.find((d) => d.id === s.assignedId);
-        navTag.visible = Boolean(a?.airborne);
-        if (a) {
-          const err = Math.hypot(a.nav.x - a.pos.x, a.nav.y - a.pos.y);
-          navTag.position.copy(toThree(a.pos)).add(new THREE.Vector3(0, -4, 0));
-          setText(
-            navTag,
-            `NAV ERROR ±${err.toFixed(1)} m · ${a.gnssIsolated ? "VO + IMU" : "GNSS fused"}`,
-          );
-        }
         const offset = a?.gnss ? Math.hypot(a.gnss.x - a.pos.x, a.gnss.y - a.pos.y) : 0;
         const spoofed = offset > 15;
         ghost.group.visible = ghostRing.visible = ghostLine.visible = ghostTag.visible = spoofed;
