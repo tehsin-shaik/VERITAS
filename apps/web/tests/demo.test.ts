@@ -52,6 +52,17 @@ describe("demo player", () => {
     expect(p.approve().approved).toBe(false);
   });
 
+  it("previews a recording's opening snapshot without playing it", async () => {
+    const rec = recording();
+    rec.steps.unshift([0, { type: "hello", snapshot: { state: "IDLE" } } as ServerMessage]);
+    const seen: ServerMessage[] = [];
+    const p = new DemoPlayer(async () => rec);
+    p.listener = (m) => seen.push(m);
+    expect((await p.preview("p"))?.state).toBe("IDLE");
+    expect(seen).toEqual([]);
+    expect(await new DemoPlayer(async () => recording()).preview("p")).toBeNull();
+  });
+
   it("does not hold in hands-free mode", async () => {
     const { p, seen, start } = player(true);
     await start();

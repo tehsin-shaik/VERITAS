@@ -56,6 +56,12 @@ export class DemoPlayer {
 
   presets = (): Promise<PresetView[]> => fetchJson<PresetView[]>("index.json");
 
+  /** The recording's opening snapshot: the site and parked fleet before the run starts. */
+  async preview(presetId: string): Promise<MissionSnapshot | null> {
+    const hello = (await this.load(presetId)).steps[0]?.[1];
+    return hello?.type === "hello" ? (hello.snapshot ?? null) : null;
+  }
+
   async start(presetId: string, speed: number, handsFree: boolean): Promise<MissionSnapshot> {
     this.stop();
     const rec = await this.load(presetId);

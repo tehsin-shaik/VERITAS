@@ -71,6 +71,18 @@ describe("gateway", { timeout: 40_000 }, () => {
     ).toBe(403);
   });
 
+  it("previews a preset's site and parked fleet without starting a mission", async () => {
+    app = buildApp();
+    const res = await app.inject({ url: "/api/presets/fire-gnss-spoof/preview" });
+    expect(res.statusCode).toBe(200);
+    const snap = res.json();
+    expect(snap.state).toBe("IDLE");
+    expect(snap.assignedId).toBeNull();
+    expect(snap.drones.length).toBeGreaterThan(0);
+    expect((await app.inject({ url: "/api/health" })).json().mission).toBeNull();
+    expect((await app.inject({ url: "/api/presets/nope/preview" })).statusCode).toBe(404);
+  });
+
   it("runs a mission end to end with human approval and exports the audit chain", async () => {
     app = buildApp();
     const ic = await login("ic-1");

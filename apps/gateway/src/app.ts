@@ -118,6 +118,13 @@ export function buildApp(options: AppOptions = {}) {
       api.get("/presets", async () =>
         PRESETS.map(({ id, title, summary, attacks }) => ({ id, title, summary, attacks })),
       );
+      /** The preset's site and parked fleet before any run, so the twin is not empty while idle. */
+      api.get("/presets/:id/preview", async (req, reply) => {
+        const preset = PRESETS.find((p) => p.id === (req.params as { id: string }).id);
+        if (!preset) return reply.code(404).send({ error: "unknown preset" });
+        const idle = () => undefined;
+        return new MissionSession(preset, idle, idle, { runId: `PREVIEW-${preset.id}` }).snapshot();
+      });
 
       api.get("/auth/config", async () => ({ accessCodeRequired: accessCode !== "" }));
 

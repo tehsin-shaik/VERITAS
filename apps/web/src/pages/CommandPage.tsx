@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from "react";
-import type { OperatorView } from "@edr/protocol";
+import type { MissionSnapshot, OperatorView } from "@edr/protocol";
 import type { MissionStore } from "../state/store.js";
 import { Card, Badge, Meter, Empty } from "../components/ui.js";
 import { Timeline } from "../components/Timeline.js";
@@ -35,9 +35,12 @@ export function CommandPage(props: {
   operator: OperatorView | null;
   onTrack: (id: string) => void;
   tracked: string | null;
+  /** Shown in the twin while no mission has started. */
+  preview: MissionSnapshot | null;
 }) {
   const { snapshot: s, events, sensorHistory, advice } = props.store;
   const d = assignedDrone(s);
+  const site = s ?? props.preview;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const verdict = [...events]
@@ -82,13 +85,13 @@ export function CommandPage(props: {
       <div className="main-col">
         <Card
           title="Digital twin"
-          hint={s ? `${s.incident.assetName} · generated site` : "Generated site"}
+          hint={site ? `${site.incident.assetName} · generated site` : "Generated site"}
           className="twin-card"
         >
           <Suspense fallback={<div className="twin-loading">Loading 3D twin…</div>}>
-            <Twin store={props.store} tracked={props.tracked} />
+            <Twin store={props.store} tracked={props.tracked} preview={props.preview} />
           </Suspense>
-          <DroneFeed snapshot={s} />
+          {d && <DroneFeed snapshot={s} />}
         </Card>
         <div className="stepper-row">
           <Stepper state={s?.state} events={events} />

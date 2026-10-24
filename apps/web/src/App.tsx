@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { OperatorView, PresetView } from "@edr/protocol";
+import type { MissionSnapshot, OperatorView, PresetView } from "@edr/protocol";
 import { useMissionStore } from "./state/store.js";
 import { api } from "./lib/api.js";
 import { assignedDrone } from "./lib/mission.js";
@@ -24,6 +24,7 @@ export function App() {
   const [operator, setOperator] = useState<OperatorView | null>(api.savedOperator());
   const [presets, setPresets] = useState<PresetView[]>([]);
   const [presetId, setPresetId] = useState("fire-gnss-spoof");
+  const [preview, setPreview] = useState<MissionSnapshot | null>(null);
   const [speed, setSpeed] = useState(1);
   const [handsFree, setHandsFree] = useState(false);
   const [tracked, setTracked] = useState<string | null>(null);
@@ -61,6 +62,17 @@ export function App() {
     const id = setInterval(poll, 15_000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    let stale = false;
+    api.preview(presetId).then(
+      (p) => !stale && setPreview(p),
+      () => !stale && setPreview(null),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [presetId]);
 
   const s = store.snapshot;
   const px4 = s?.source === "PX4_SITL";
@@ -269,6 +281,7 @@ export function App() {
             store={store}
             operator={operator}
             tracked={tracked}
+            preview={preview}
             onTrack={(id) => setTracked((t) => (t === id ? null : id))}
           />
         )}

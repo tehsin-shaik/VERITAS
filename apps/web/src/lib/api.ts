@@ -92,6 +92,8 @@ export interface CheckView {
 const liveApi = {
   accounts: () => call<OperatorView[]>("GET", "/accounts"),
   presets: () => call<PresetView[]>("GET", "/presets"),
+  preview: (presetId: string) =>
+    call<MissionSnapshot>("GET", `/presets/${encodeURIComponent(presetId)}/preview`),
   incidents: () => call<IncidentSummary[]>("GET", "/incidents"),
   current: () =>
     call<{ snapshot: MissionSnapshot | null; events: MissionEvent[] }>("GET", "/missions/current"),
@@ -167,6 +169,7 @@ const liveOnly = (what: string) => () =>
 const demoApi: Partial<typeof liveApi> = {
   accounts: async () => [DEMO_OPERATOR],
   presets: () => demo.presets(),
+  preview: (presetId) => demo.preview(presetId) as Promise<MissionSnapshot>,
   incidents: async () => demo.incidents(),
   authConfig: async () => ({ accessCodeRequired: false }),
   login: async () => DEMO_OPERATOR,

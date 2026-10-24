@@ -87,7 +87,12 @@ function dimmed(sky: Sky): Sky {
   return sky;
 }
 
-export function Twin(props: { store: MissionStore; tracked: string | null }) {
+export function Twin(props: {
+  store: MissionStore;
+  tracked: string | null;
+  /** The selected preset's site and parked fleet, drawn until a mission starts. */
+  preview?: MissionSnapshot | null;
+}) {
   const host = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<CameraMode>("AUTO");
   const [resetTick, setResetTick] = useState(0);
@@ -277,8 +282,8 @@ export function Twin(props: { store: MissionStore; tracked: string | null }) {
     const frame = () => {
       raf = requestAnimationFrame(frame);
       const time = clock.getElapsedTime();
-      const { store, tracked, mode, resetTick } = latest.current;
-      const s = store.snapshot;
+      const { store, tracked, mode, resetTick, preview } = latest.current;
+      const s = store.snapshot ?? preview ?? null;
       const key = s ? s.runId : "";
       if (key !== siteKey) {
         siteKey = key;
