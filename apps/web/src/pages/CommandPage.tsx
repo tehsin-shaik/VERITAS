@@ -49,6 +49,7 @@ export function CommandPage(props: {
   const recommendation = [...events].reverse().find((e) => e.type === "RECOMMENDATION");
   const stateSince = [...events].reverse().find((e) => e.type === "STATE")?.t;
   const awaiting = s?.state === "AWAITING_APPROVAL";
+  const authorized = s?.state === "MITIGATING" || (s?.terminal && s.state === "RESOLVED");
   const active = Boolean(s && !s.terminal && s.state !== "IDLE");
 
   const interlocks =
@@ -120,9 +121,13 @@ export function CommandPage(props: {
                       </span>
                       <Meter value={x.batteryPct} tone={x.batteryPct > 45 ? "ok" : "crit"} />
                       <span className="num">{Math.round(x.batteryPct)}</span>
-                      <span className={`num ${trustTone(x.trust)}`}>
-                        trust {Math.round(x.trust)}
-                      </span>
+                      {x.status === "QUARANTINED" ? (
+                        <span className="num crit">quarantined</span>
+                      ) : (
+                        <span className={`num ${trustTone(x.trust)}`}>
+                          trust {Math.round(x.trust)}
+                        </span>
+                      )}
                     </button>
                   </li>
                 ))}
@@ -201,7 +206,13 @@ export function CommandPage(props: {
         >
           {s && recommendation ? (
             <>
-              <p className="rec-tag warn">Requires human authorization</p>
+              {awaiting || !authorized ? (
+                <p className={`rec-tag ${s.terminal ? "muted" : "warn"}`}>
+                  {s.terminal ? "Not executed · mission closed" : "Requires human authorization"}
+                </p>
+              ) : (
+                <p className="rec-tag ok">Authorized · mitigation executed</p>
+              )}
               <p className="lead">{recommendation.text}</p>
               {advice ? (
                 <AdviceBlock advice={advice} />

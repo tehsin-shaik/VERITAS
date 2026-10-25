@@ -620,6 +620,7 @@ export function buildSite(s: MissionSnapshot | null, label: Label): THREE.Group 
     const x = ix + (rand() - 0.5) * 900;
     const z = iz + (rand() - 0.5) * 900;
     if (Math.hypot(x - ix, z - iz) < s.incident.hazardRadiusM * 3) continue;
+    if (s.drones.some((d) => Math.hypot(x - d.home.x, z + d.home.y) < 40)) continue;
     spots.push({ x, z, h: 4 + rand() * 4 });
   }
   const frond = new THREE.BoxGeometry(0.9, 0.06, 5);
@@ -672,7 +673,12 @@ export function buildSite(s: MissionSnapshot | null, label: Label): THREE.Group 
     Math.max(...xs) - Math.min(...xs) + 36,
     Math.max(...zs) - Math.min(...zs) + 36,
   );
-  tag("Drone base · ground control", hx + 15, 10, hz + 10);
+  tag(
+    "Drone base · ground control",
+    (Math.min(...xs) + Math.max(...xs)) / 2,
+    1,
+    Math.max(...zs) + 24,
+  );
   return g;
 }
 

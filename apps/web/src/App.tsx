@@ -12,7 +12,7 @@ import { AnalyticsPage } from "./pages/AnalyticsPage.js";
 import { SystemPage } from "./pages/SystemPage.js";
 import { fmtT } from "./lib/mission.js";
 import { AccessGate } from "./components/AccessGate.js";
-import { DEMO, DEMO_BUILD } from "./lib/demo.js";
+import { DEMO, DEMO_BUILD, demo } from "./lib/demo.js";
 
 const TABS = ["Command", "Incidents", "Fleet", "Security", "Analytics", "System"] as const;
 type Tab = (typeof TABS)[number];
@@ -75,6 +75,7 @@ export function App() {
   }, [presetId]);
 
   const s = store.snapshot;
+  const liveRunning = !DEMO && Boolean(s && !s.terminal);
   const px4 = s?.source === "PX4_SITL";
   const d = assignedDrone(s);
   const ready = s
@@ -219,9 +220,18 @@ export function App() {
               <button
                 key={x}
                 className={x === (px4 ? 1 : speed) ? "active" : ""}
-                disabled={px4}
-                title={px4 ? "PX4 SITL runs in real time" : undefined}
-                onClick={() => setSpeed(x)}
+                disabled={px4 || liveRunning}
+                title={
+                  px4
+                    ? "PX4 SITL runs in real time"
+                    : liveRunning
+                      ? "Live speed is set when the scenario starts"
+                      : undefined
+                }
+                onClick={() => {
+                  setSpeed(x);
+                  if (DEMO) demo.setSpeed(x);
+                }}
               >
                 ×{x}
               </button>

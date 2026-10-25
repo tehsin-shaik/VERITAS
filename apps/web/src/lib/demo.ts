@@ -84,6 +84,11 @@ export class DemoPlayer {
     this.play();
   }
 
+  /** Change the playback speed mid-run; the recording itself is unchanged. */
+  setSpeed(speed: number): void {
+    this.speed = speed;
+  }
+
   get waiting(): boolean {
     return !this.approved && !this.handsFree && this.next === this.rec?.approvalStep;
   }

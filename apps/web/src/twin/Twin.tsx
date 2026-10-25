@@ -25,6 +25,10 @@ const DRONE_SCALE = 4;
 const NAV_TAG_MIN_M = 5;
 export type CameraMode = "AUTO" | "ORBIT" | "FOLLOW" | "TOP";
 
+type Box = { x: number; y: number; w: number; h: number };
+const overlaps = (a: Box, b: Box) =>
+  Math.abs(a.x - b.x) * 2 < a.w + b.w && Math.abs(a.y - b.y) * 2 < a.h + b.h;
+
 function label(cls: string): CSS2DObject {
   const el = document.createElement("div");
   el.className = `lbl ${cls}`;
@@ -198,7 +202,7 @@ export function Twin(props: {
     const dynamic = new THREE.Group();
     scene.add(dynamic);
     let site: THREE.Group | null = null;
-    const drones = new Map<string, { mesh: DroneMesh; tag: CSS2DObject }>();
+    const drones = new Map<string, { mesh: DroneMesh; tag: CSS2DObject; parked: boolean }>();
     const trails = new Map<string, Line2>();
     const plans = new Map<string, Line2>();
     const trailMat = new LineMaterial({ color: glow("#38bdf8", 1.6), linewidth: 3 });
@@ -278,6 +282,40 @@ export function Twin(props: {
     const base = new THREE.Vector3();
     const siteMin = new THREE.Vector3(-800, 0, -800);
     const siteMax = new THREE.Vector3(800, 200, 800);
+    const projected = new THREE.Vector3();
+    const screenBox = (o: CSS2DObject): Box | null => {
+      projected.setFromMatrixPosition(o.matrixWorld).project(camera);
+      if (projected.z > 1) return null;
+      const { width, height } = labels.getSize();
+      return {
+        x: ((projected.x + 1) * width) / 2,
+        y: ((1 - projected.y) * height) / 2,
+        w: o.element.offsetWidth + 6,
+        h: o.element.offsetHeight + 4,
+      };
+    };
+    // Parked drones sit 10 m apart: stack their labels upward on screen so they clear each
+    // other and the site labels (e.g. the drone base) instead of piling on top of one another.
+    const declutter = () => {
+      const placed: Box[] = [];
+      site?.traverse((c) => {
+        const b = c instanceof CSS2DObject && c.element.style.display !== "none" && screenBox(c);
+        if (b) placed.push(b);
+      });
+      const parked: { tag: CSS2DObject; b: Box }[] = [];
+      for (const m of drones.values()) {
+        const b = m.parked ? screenBox(m.tag) : null;
+        if (b) parked.push({ tag: m.tag, b });
+        else m.tag.element.style.marginTop = "";
+      }
+      parked.sort((p, q) => q.b.y - p.b.y);
+      for (const { tag, b } of parked) {
+        let off = 0;
+        while (off < 400 && placed.some((p) => overlaps(p, { ...b, y: b.y - off }))) off += b.h;
+        placed.push({ ...b, y: b.y - off });
+        tag.element.style.marginTop = off ? `${-off}px` : "";
+      }
+    };
     let raf = 0;
     const clock = new THREE.Clock();
     const frame = () => {
@@ -346,7 +384,7 @@ export function Twin(props: {
             ring.rotation.x = -Math.PI / 2;
             ring.visible = false;
             mesh.group.add(ring);
-            m = { mesh, tag };
+            m = { mesh, tag, parked: true };
             drones.set(d.id, m);
             dynamic.add(mesh.group);
           }
@@ -372,6 +410,7 @@ export function Twin(props: {
               ? `\nNAV ±${navErr.toFixed(1)} m · ${d.gnssIsolated ? "VO + IMU" : "GNSS fused"}`
               : "";
           setText(m.tag, `${d.id} · ${droneActivity(d, s)}${navLine}`);
+          m.parked = !d.airborne;
           m.tag.element.dataset.tone =
             d.status === "QUARANTINED" ? "crit" : d.id === s.assignedId ? "info" : "muted";
           if (s.t !== linesAt) {
@@ -547,6 +586,7 @@ export function Twin(props: {
       if (high) composer.render();
       else renderer.render(scene, camera);
       labels.render(scene, camera);
+      declutter();
     };
     frame();
     return () => {

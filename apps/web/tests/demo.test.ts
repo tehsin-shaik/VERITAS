@@ -37,6 +37,14 @@ const player = (handsFree: boolean) => {
 };
 
 describe("demo player", () => {
+  it("changes playback speed mid-run", async () => {
+    const { p, seen, start } = player(false);
+    await start();
+    p.setSpeed(4);
+    p.advance(1.25);
+    expect(seen).toEqual([0, 1]);
+  });
+
   it("plays on the mission clock and holds at the approval until approved", async () => {
     const { p, seen, start } = player(false);
     await start();
