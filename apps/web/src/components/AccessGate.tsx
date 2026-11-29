@@ -28,8 +28,8 @@ export function AccessGate(props: { onCode(code: string): Promise<void> }) {
         <div className="brand">
           <Logo />
           <div>
-            <strong>Emergency Drone Response</strong>
-            <span>Detect · verify · respond</span>
+            <strong>VERITAS</strong>
+            <span>Cyber-resilient emergency drone response</span>
           </div>
         </div>
         <label className="gate-label" htmlFor="access-code">

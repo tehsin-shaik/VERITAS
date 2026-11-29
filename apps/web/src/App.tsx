@@ -141,8 +141,8 @@ export function App() {
         <div className="brand">
           <Logo />
           <div>
-            <strong>Emergency Drone Response</strong>
-            <span>Detect · verify · respond</span>
+            <strong>VERITAS</strong>
+            <span>Cyber-resilient emergency drone response</span>
           </div>
         </div>
         <div className="status-strip">
