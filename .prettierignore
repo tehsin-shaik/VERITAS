@@ -7,3 +7,4 @@ sim/px4-sitl/runs
 sim/ros2_ws/build
 sim/ros2_ws/install
 sim/ros2_ws/log
+packages/core/src/detectors/learned-model.ts

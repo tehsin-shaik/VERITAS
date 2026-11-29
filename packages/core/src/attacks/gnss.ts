@@ -21,5 +21,5 @@ export function gnssDisturbance(
   } else {
     offset = scale(normalize(attack.direction), attack.rateMps * (t - start));
   }
-  return { offset: vec(offset.x, offset.y, offset.z), spoofed: true };
+  return { offset: vec(offset.x, offset.y, offset.z), spoofed: !attack.stealth };
 }

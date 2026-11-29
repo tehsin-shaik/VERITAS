@@ -80,6 +80,26 @@ describe("TrustScore", () => {
     for (let i = 0; i < 100; i++) t.update([], 0.1, () => false);
     expect(t.value).toBeCloseTo(100);
   });
+
+  it("charges findings in one group once, at the largest weight", () => {
+    const t = new TrustScore({ GNSS_A: 25, GNSS_B: 25, GNSS_C: 30, OTHER: 20 });
+    t.update(["GNSS_A"], 0.1, () => false);
+    t.update(["GNSS_A", "GNSS_B"], 0.1, () => false);
+    expect(t.value).toBe(75);
+    t.update(["GNSS_B", "GNSS_C"], 0.1, () => false);
+    expect(t.value).toBe(70);
+    t.update(["GNSS_C", "OTHER"], 0.1, () => false);
+    expect(t.value).toBe(50);
+  });
+
+  it("starts a new episode once the whole group has cleared", () => {
+    const t = new TrustScore({ GNSS_A: 25, GNSS_B: 25 });
+    expect(t.update(["GNSS_A"], 0, () => false)).toEqual(["GNSS_A"]);
+    expect(t.update(["GNSS_A"], 0, () => false)).toEqual([]);
+    t.update([], 0, () => false);
+    expect(t.update(["GNSS_B"], 0, () => false)).toEqual(["GNSS_B"]);
+    expect(t.value).toBe(50);
+  });
 });
 
 describe("dispatch with degraded trust", () => {

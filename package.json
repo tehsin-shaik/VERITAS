@@ -1,5 +1,5 @@
 {
-  "name": "emergency-drone-response",
+  "name": "veritas",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.21.0",
@@ -15,8 +15,11 @@
     "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test",
     "prepare": "husky",
     "sim": "tsx packages/core/src/cli/run-scenario.ts",
+    "train:detector": "tsx packages/core/src/cli/train-detector.ts",
+    "eval": "tsx packages/core/src/cli/eval.ts",
     "sitl": "pnpm --filter @edr/px4-bridge sitl",
     "ai:eval": "pnpm --filter @edr/gateway ai:eval",
+    "ai:attack-eval": "pnpm --filter @edr/gateway ai:attack-eval",
     "check:bundle": "pnpm build:demo && node scripts/check-web-bundle.mjs",
     "dev": "pnpm --parallel --filter @edr/gateway --filter @edr/web dev",
     "demo": "pnpm --filter @edr/gateway demo:record && pnpm --filter @edr/web dev:demo",

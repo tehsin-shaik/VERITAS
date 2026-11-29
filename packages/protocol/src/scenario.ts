@@ -64,6 +64,19 @@ export const Mitigation = z
 export type Mitigation = z.infer<typeof Mitigation>;
 
 const target = { droneId: z.string().optional() };
+/** A careful spoofer copies the natural spread of satellite signal strengths. */
+const stealth = { stealth: z.boolean().optional() };
+
+/** Noise of the backup navigation sensors. Unset fields keep the original model. */
+export const SensorModel = z.object({
+  /** Random-walk step of the IMU dead-reckoning error per frame (m). */
+  imuWalkSdM: z.number().nonnegative().optional(),
+  /** White noise on each visual-odometry fix (m). */
+  voNoiseSdM: z.number().nonnegative().optional(),
+  /** Visual-odometry drift as a fraction of distance flown (0.01 = 1 m per 100 m). */
+  voDriftPerM: z.number().nonnegative().optional(),
+});
+export type SensorModel = z.infer<typeof SensorModel>;
 
 export const AttackSpec = z.discriminatedUnion("kind", [
   z.object({
@@ -72,6 +85,7 @@ export const AttackSpec = z.discriminatedUnion("kind", [
     afterDispatchS: z.number().nonnegative(),
     offset: Vec3,
     durationS: z.number().positive().default(60),
+    ...stealth,
   }),
   z.object({
     kind: z.literal("GNSS_DRIFT"),
@@ -81,6 +95,7 @@ export const AttackSpec = z.discriminatedUnion("kind", [
     /** Unit-free direction of the drag-off; normalised internally. */
     direction: Vec3,
     durationS: z.number().positive().default(60),
+    ...stealth,
   }),
   z.object({
     kind: z.literal("TELEMETRY_FORGERY"),
@@ -141,6 +156,7 @@ export const Scenario = z
     attacks: z.array(AttackSpec).default([]),
     /** Peer heartbeats and k-of-n quarantine; off unless set. */
     swarm: SwarmConfig.optional(),
+    sensorModel: SensorModel.optional(),
   })
   .superRefine((s, ctx) => {
     const ids = new Set<string>();

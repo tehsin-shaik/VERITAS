@@ -6,3 +6,4 @@ export * from "./audit/index.js";
 export * from "./commands/index.js";
 export * from "./policy/index.js";
 export * from "./swarm/index.js";
+export * from "./learn/autoencoder.js";

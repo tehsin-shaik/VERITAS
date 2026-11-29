@@ -7,6 +7,7 @@
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
     "ai:eval": "tsx src/cli/ai-eval.ts",
+    "ai:attack-eval": "tsx src/cli/ai-attack-eval.ts",
     "demo:record": "tsx src/cli/record-demo.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --passWithNoTests"

@@ -22,6 +22,7 @@ import { CommandVerifier } from "../commands/verifier.js";
 import { evaluatePolicy, type PolicyContext, type PolicyResult } from "../policy/policy.js";
 import { canIssue } from "../policy/roles.js";
 import { GnssMonitor, type Finding, type FindingKind } from "../detectors/gnss.js";
+import { LearnedMonitor } from "../detectors/learned.js";
 import { TRUST_THRESHOLDS, TrustScore } from "../trust/trust.js";
 import { SimClock } from "./clock.js";
 import { rankDrones, type DispatchRank } from "./dispatch.js";
@@ -50,6 +51,7 @@ export interface DroneState {
   nav: Vec3;
   gnssIsolated: boolean;
   monitor: GnssMonitor;
+  learned: LearnedMonitor | null;
   trustScore: TrustScore;
 }
 
@@ -76,7 +78,15 @@ export interface EngineOptions {
   flight?: FlightLink;
   /** Run detectors, trust scoring and navigation recovery. Off only for baseline comparisons. */
   defenses?: boolean;
+  /** Which GNSS detector feeds trust: hand-set rules, the learned model, or both. Default rules. */
+  detector?: DetectorMode;
+  /** Finding kinds to ignore, for ablation runs. */
+  disabledChecks?: readonly string[];
+  /** Sees every accepted telemetry frame (used to collect training data). */
+  onFrame?: (frame: TelemetryFrame) => void;
 }
+
+export type DetectorMode = "rules" | "learned" | "hybrid";
 
 export interface SecuritySummary {
   attackStartS: number | null;
@@ -150,6 +160,9 @@ export class MissionEngine {
   protected dispatchedAtS: number | null = null;
   private readonly autoApprove: boolean;
   readonly defenses: boolean;
+  readonly detector: DetectorMode;
+  private readonly disabledChecks: ReadonlySet<string>;
+  private readonly onFrame: ((frame: TelemetryFrame) => void) | undefined;
   private readonly security: SecuritySummary = {
     attackStartS: null,
     firstDetectionS: null,
@@ -191,6 +204,9 @@ export class MissionEngine {
   ) {
     this.autoApprove = options.autoApprove ?? true;
     this.defenses = options.defenses ?? true;
+    this.detector = options.detector ?? "rules";
+    this.disabledChecks = new Set(options.disabledChecks ?? []);
+    this.onFrame = options.onFrame;
     this.flight = options.flight ?? null;
     this.clock = new SimClock(scenario.tickHz);
     this.rng = new Rng(scenario.seed);
@@ -227,10 +243,15 @@ export class MissionEngine {
         trust: 100,
         status: spec.attestation === "VALID" ? "READY" : "MAINTENANCE",
         airborne: false,
-        synth: new TelemetrySynth(spec.id, this.rng.fork(`telemetry:${spec.id}`)),
+        synth: new TelemetrySynth(
+          spec.id,
+          this.rng.fork(`telemetry:${spec.id}`),
+          scenario.sensorModel,
+        ),
         nav: spec.home,
         gnssIsolated: false,
         monitor: new GnssMonitor(spec.maxSpeedMps),
+        learned: this.detector === "rules" ? null : new LearnedMonitor(),
         trustScore: new TrustScore(),
       });
     }
@@ -626,12 +647,16 @@ export class MissionEngine {
   }
 
   protected onTelemetry(drone: DroneState, frame: TelemetryFrame): void {
+    this.onFrame?.(frame);
     if (this.defenses) {
-      const findings = drone.monitor.check(frame);
+      const findings = [
+        ...(this.detector === "learned" ? [] : drone.monitor.check(frame)),
+        ...(drone.learned?.check(frame) ?? []),
+      ].filter((f) => !this.disabledChecks.has(f.kind));
       const started = drone.trustScore.update(
         findings.map((f) => f.kind),
         this.clock.dt,
-        (kind) => kind.startsWith("GNSS_") && drone.gnssIsolated,
+        (group) => group === "GNSS" && drone.gnssIsolated,
       );
       for (const f of findings.filter((f) => started.includes(f.kind))) this.onFinding(drone, f);
       this.setTrust(drone, drone.trustScore.value);

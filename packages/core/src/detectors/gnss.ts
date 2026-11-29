@@ -1,7 +1,8 @@
 import type { TelemetryFrame } from "@edr/protocol";
 import { horizontalDist, len, sub } from "../mission/vec.js";
 
-export type FindingKind = "GNSS_POSITION_JUMP" | "GNSS_SENSOR_DIVERGENCE" | "GNSS_SIGNAL_ANOMALY";
+export type FindingKind =
+  "GNSS_POSITION_JUMP" | "GNSS_SENSOR_DIVERGENCE" | "GNSS_SIGNAL_ANOMALY" | "GNSS_LEARNED_ANOMALY";
 
 export interface Finding {
   kind: FindingKind;
