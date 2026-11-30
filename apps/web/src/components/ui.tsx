@@ -42,10 +42,11 @@ export function Status(props: {
   tone: "ok" | "warn" | "crit" | "info" | "muted";
   k: string;
   v: ReactNode;
+  title?: string;
 }) {
   return (
-    <span className={`sx ${props.tone}`}>
-      <span className="sx-k">{props.k}</span>
+    <span className={`sx ${props.tone}`} title={props.title}>
+      {props.k && <span className="sx-k">{props.k}</span>}
       <span className="sx-v">{props.v}</span>
     </span>
   );

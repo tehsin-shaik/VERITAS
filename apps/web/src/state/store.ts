@@ -19,8 +19,17 @@ export interface MissionStore {
   trails: Record<string, [number, number, number][]>;
   /** Sensor readings over time (t, value), sampled from frames, for trend lines. */
   sensorHistory: Record<string, [number, number][]>;
+  /** Per-drone trust and true vs GNSS position over time, for the Security charts. */
+  track: Record<string, TrackPoint[]>;
   /** Latest on-scene advice for the current run (AI or rule-based, labelled by source). */
   advice: AiAdvice | null;
+}
+
+export interface TrackPoint {
+  t: number;
+  trust: number;
+  pos: [number, number];
+  gnss: [number, number] | null;
 }
 
 type Action =
@@ -35,8 +44,28 @@ export const initialStore: MissionStore = {
   incidents: [],
   trails: {},
   sensorHistory: {},
+  track: {},
   advice: null,
 };
+
+function appendTrack(track: MissionStore["track"], snap: MissionSnapshot): MissionStore["track"] {
+  const next = { ...track };
+  for (const d of snap.drones) {
+    if (!d.airborne) continue;
+    const t = next[d.id] ?? [];
+    if (t.length && snap.t - t.at(-1)!.t < 0.25) continue;
+    next[d.id] = [
+      ...t,
+      {
+        t: snap.t,
+        trust: d.trust,
+        pos: [d.pos.x, d.pos.y],
+        gnss: d.gnss ? [d.gnss.x, d.gnss.y] : null,
+      },
+    ];
+  }
+  return next;
+}
 
 function appendTrails(
   trails: MissionStore["trails"],
@@ -81,6 +110,7 @@ export function reduce(s: MissionStore, a: Action): MissionStore {
         events: a.events,
         trails: sameRun ? s.trails : {},
         sensorHistory: sameRun ? s.sensorHistory : {},
+        track: sameRun ? s.track : {},
         advice: a.advice ?? (sameRun ? s.advice : null),
       };
     }
@@ -96,6 +126,7 @@ export function reduce(s: MissionStore, a: Action): MissionStore {
         snapshot: a.snapshot,
         trails: appendTrails(s.trails, a.snapshot),
         sensorHistory: appendSensors(s.sensorHistory, a.snapshot),
+        track: appendTrack(s.track, a.snapshot),
       };
     case "closed":
       return {

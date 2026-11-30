@@ -21,6 +21,7 @@ const FRAME_HZ = 5;
 
 mkdirSync(out, { recursive: true });
 const index = [];
+const incidents = [];
 for (const [i, preset] of PRESETS.entries()) {
   const steps: [number, ServerMessage][] = [];
   let lastFrameT = -Infinity;
@@ -56,6 +57,7 @@ for (const [i, preset] of PRESETS.entries()) {
   const report = await buildReport(rules, incident, session.events);
   const { id, title, summary, attacks } = preset;
   index.push({ id, title, summary, attacks });
+  incidents.push(incident);
   writeFileSync(
     resolve(out, `${id}.json`),
     JSON.stringify({
@@ -71,4 +73,5 @@ for (const [i, preset] of PRESETS.entries()) {
   console.log(`${id}: ${steps.length} messages, ${incident.outcome} at ${incident.closedAtS} s`);
 }
 writeFileSync(resolve(out, "index.json"), JSON.stringify(index));
+writeFileSync(resolve(out, "incidents.json"), JSON.stringify(incidents));
 console.log(`Wrote ${index.length} recordings to ${out}`);

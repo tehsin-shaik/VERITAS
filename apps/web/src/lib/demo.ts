@@ -55,6 +55,8 @@ export class DemoPlayer {
   ) {}
 
   presets = (): Promise<PresetView[]> => fetchJson<PresetView[]>("index.json");
+  /** Summaries of every recorded run, so Analytics has data before anything is played. */
+  recorded = (): Promise<IncidentSummary[]> => fetchJson<IncidentSummary[]>("incidents.json");
 
   /** The recording's opening snapshot: the site and parked fleet before the run starts. */
   async preview(presetId: string): Promise<MissionSnapshot | null> {

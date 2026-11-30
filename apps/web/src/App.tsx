@@ -12,7 +12,11 @@ import { AnalyticsPage } from "./pages/AnalyticsPage.js";
 import { SystemPage } from "./pages/SystemPage.js";
 import { fmtT } from "./lib/mission.js";
 import { AccessGate } from "./components/AccessGate.js";
+import { ClapperIcon, PlayIcon, TAB_ICONS, UserIcon } from "./components/icons.js";
 import { DEMO, DEMO_BUILD, demo } from "./lib/demo.js";
+import { Intro, type IntroPhase } from "./components/Intro.js";
+import { INTRO_PRESET } from "./lib/intro.js";
+import type { CameraMode } from "./twin/Twin.js";
 
 const TABS = ["Command", "Incidents", "Fleet", "Security", "Analytics", "System"] as const;
 type Tab = (typeof TABS)[number];
@@ -33,6 +37,27 @@ export function App() {
   const [ai, setAi] = useState<{ configured: boolean; model: string | null } | null>(null);
 
   const [needCode, setNeedCode] = useState(false);
+  /** The guided intro plays once per browser, and again from the header. */
+  const [intro, setIntro] = useState(
+    () => typeof localStorage !== "undefined" && localStorage.getItem("edr.intro") !== "seen",
+  );
+  const [introRun, setIntroRun] = useState(0);
+  const [introPhase, setIntroPhase] = useState<IntroPhase | null>(null);
+  const [introCam, setIntroCam] = useState<CameraMode | undefined>(undefined);
+  const openIntro = () => {
+    setTab("Command");
+    setPresetId(INTRO_PRESET);
+    setTracked(null);
+    setIntroRun((n) => n + 1);
+    setIntro(true);
+  };
+  const closeIntro = () => {
+    localStorage.setItem("edr.intro", "seen");
+    setIntro(false);
+    setIntroPhase(null);
+    setIntroCam(undefined);
+    if (DEMO) demo.setSpeed(speed);
+  };
 
   /** Load the accounts and sign in as the first one unless this tab already has a session. */
   const signIn = async () => {
@@ -78,8 +103,9 @@ export function App() {
   const liveRunning = !DEMO && Boolean(s && !s.terminal);
   const px4 = s?.source === "PX4_SITL";
   const d = assignedDrone(s);
-  const ready = s
-    ? s.drones.filter((x) => x.status === "READY" || x.status === "ASSIGNED").length
+  const fleet = s ?? preview;
+  const ready = fleet
+    ? fleet.drones.filter((x) => x.status === "READY" || x.status === "ASSIGNED").length
     : 0;
 
   const alerts = store.events.filter(
@@ -136,7 +162,24 @@ export function App() {
   }
 
   return (
-    <div className="app">
+    <div className={`app ${intro && introPhase ? `intro-on intro-on-${introPhase}` : ""}`}>
+      {intro && (
+        <Intro
+          key={introRun}
+          store={store}
+          onRun={async () => {
+            setTracked(null);
+            await api.start(INTRO_PRESET, DEMO ? 1 : 2, false);
+          }}
+          onApprove={() => api.approve()}
+          setSpeed={DEMO ? (x) => demo.setSpeed(x) : null}
+          onPhase={(p, cam) => {
+            setIntroPhase(p);
+            setIntroCam(cam);
+          }}
+          onClose={closeIntro}
+        />
+      )}
       <header className="topbar">
         <div className="brand">
           <Logo />
@@ -146,39 +189,50 @@ export function App() {
           </div>
         </div>
         <div className="status-strip">
-          {DEMO ? (
-            <Status tone="info" k="Mode" v="recorded demo" />
-          ) : (
-            <Status
-              tone={store.connected ? "ok" : "crit"}
-              k="Gateway"
-              v={store.connected ? "live" : "offline"}
-            />
-          )}
-          <Status tone="info" k="Source" v={s?.source === "PX4_SITL" ? "PX4 SITL" : "simulation"} />
-          {ai && (
-            <Status
-              tone={ai.configured ? "info" : "muted"}
-              k="Advisor"
-              v={ai.configured ? (ai.model ?? "model") : "rules only"}
-            />
-          )}
-          {s && (
+          <Status
+            tone={!DEMO && !store.connected ? "crit" : "warn"}
+            k=""
+            v={!DEMO && !store.connected ? "Gateway offline" : px4 ? "PX4 SITL" : "Simulation"}
+            title={
+              DEMO
+                ? "Recorded demo: real scenario runs with rule-based advice, replayed in your browser. It waits for your approval; commands, Ask and the AI model need the live gateway."
+                : "Live gateway · simulated drones, or PX4 SITL when the bridge is attached. No real hardware."
+            }
+          />
+          {fleet && (
             <Status
               tone={ready >= 2 ? "ok" : "warn"}
-              k="Fleet"
-              v={`${ready}/${s.drones.length} ready`}
+              k=""
+              v={`Fleet ${ready}/${fleet.drones.length} ready`}
             />
           )}
           {d && (
             <Status
               tone={d.trust >= 80 ? "ok" : d.trust >= 70 ? "warn" : "crit"}
-              k={`${d.id} trust`}
-              v={Math.round(d.trust)}
+              k=""
+              v={`Trust ${Math.round(d.trust)}`}
+              title={`${d.id} telemetry trust (0-100)`}
+            />
+          )}
+          {ai && (
+            <Status
+              tone={ai.configured ? "ok" : "muted"}
+              k=""
+              v={
+                ai.configured
+                  ? `AI ${(ai.model ?? "model").replace(/^openai\//, "").toUpperCase()} ready`
+                  : "Rule-based advisor"
+              }
+              title={
+                ai.configured
+                  ? "LLM advisor: explains and suggests, never actuates"
+                  : "No AI model configured; advice comes from deterministic rules"
+              }
             />
           )}
         </div>
         <label className="operator">
+          <UserIcon />
           <select
             value={operator?.id ?? ""}
             onChange={async (e) => setOperator(await api.login(e.target.value))}
@@ -192,11 +246,47 @@ export function App() {
             ))}
           </select>
         </label>
+        {DEMO_BUILD && (
+          <a
+            className="icon-btn"
+            href={DEMO ? "#live" : "#"}
+            title={
+              DEMO
+                ? "Recorded demo. Click to connect to the live gateway (access code needed)"
+                : "Back to the recorded demo"
+            }
+            onClick={(e) => {
+              e.preventDefault();
+              location.hash = DEMO ? "live" : "";
+              location.reload();
+            }}
+          >
+            <ClapperIcon />
+          </a>
+        )}
+        <button className="ghost-btn" title="Play the guided intro" onClick={openIntro}>
+          Intro
+        </button>
+        <span className="clock">T+{fmtT(s?.t ?? 0)}</span>
+        {!DEMO && s && !s.terminal && (
+          <button className="danger-outline" onClick={abort} disabled={operator?.role === "VIEWER"}>
+            Abort / recall
+          </button>
+        )}
+        <button
+          className="primary start-btn"
+          onClick={start}
+          disabled={operator?.role === "VIEWER"}
+        >
+          <PlayIcon />
+          {s && !s.terminal ? "Restart" : "Start scenario"}
+        </button>
       </header>
 
       <nav className="tabs">
         {TABS.map((t) => (
           <button key={t} className={t === tab ? "active" : ""} onClick={() => setTab(t)}>
+            {TAB_ICONS[t]}
             {t}
             {t === "Security" && unread > 0 && (
               <span className={`tab-count ${unreadCrit ? "crit" : "warn"}`}>{unread}</span>
@@ -237,7 +327,7 @@ export function App() {
               </button>
             ))}
           </div>
-          <label className="check">
+          <label className="check toggle-box">
             <input
               type="checkbox"
               checked={handsFree}
@@ -245,44 +335,8 @@ export function App() {
             />{" "}
             Hands-free
           </label>
-          <button className="primary" onClick={start} disabled={operator?.role === "VIEWER"}>
-            {s && !s.terminal ? "Restart" : "Start scenario"}
-          </button>
-          <button
-            className="danger-outline"
-            onClick={abort}
-            disabled={DEMO || !s || s.terminal || operator?.role === "VIEWER"}
-            title={DEMO ? "Needs the live gateway" : undefined}
-          >
-            Abort / recall
-          </button>
-          <span className="clock">T+{fmtT(s?.t ?? 0)}</span>
-          {DEMO_BUILD && (
-            <a
-              className="mode-link"
-              href={DEMO ? "#live" : "#"}
-              title={
-                DEMO
-                  ? "Connect to the live gateway (access code needed)"
-                  : "Back to the recorded demo"
-              }
-              onClick={(e) => {
-                e.preventDefault();
-                location.hash = DEMO ? "live" : "";
-                location.reload();
-              }}
-            >
-              {DEMO ? "Live" : "Demo"}
-            </a>
-          )}
         </div>
       </nav>
-      {DEMO && (
-        <div className="demo-note">
-          Recorded demo: real scenario runs with rule-based advice, replayed in your browser. It
-          waits for your approval; commands, Ask and the AI model need the live gateway.
-        </div>
-      )}
       {error && <div className="banner">{error}</div>}
 
       <main>
@@ -294,6 +348,7 @@ export function App() {
             preview={preview}
             preset={presets.find((p) => p.id === presetId)}
             onTrack={(id) => setTracked((t) => (t === id ? null : id))}
+            camera={intro ? introCam : undefined}
           />
         )}
         {tab === "Fleet" && <FleetPage store={store} operator={operator} />}

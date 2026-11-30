@@ -147,23 +147,94 @@ function rng(seed: number) {
   };
 }
 
-function windowTexture(rand: () => number): THREE.CanvasTexture {
-  const c = document.createElement("canvas");
-  c.width = 64;
-  c.height = 128;
-  const g = c.getContext("2d")!;
-  g.fillStyle = "#111c2e";
-  g.fillRect(0, 0, 64, 128);
-  for (let y = 6; y < 124; y += 10) {
-    for (let x = 4; x < 60; x += 9) {
-      g.fillStyle = rand() < 0.35 ? "#fcd34d" : "#1c2a40";
-      g.fillRect(x, y, 5, 5);
+/**
+ * Neutral facade (tinted per building) and a matching emissive map of lit windows.
+ * One tile is 4 windows wide and 8 floors high: about 12 m by 24 m.
+ */
+function facadeTextures(rand: () => number): [THREE.CanvasTexture, THREE.CanvasTexture] {
+  const mk = () => {
+    const c = document.createElement("canvas");
+    c.width = 64;
+    c.height = 128;
+    return c;
+  };
+  const [cm, ce] = [mk(), mk()];
+  const gm = cm.getContext("2d")!;
+  const ge = ce.getContext("2d")!;
+  gm.fillStyle = "#dcd6cb";
+  gm.fillRect(0, 0, 64, 128);
+  ge.fillStyle = "#000000";
+  ge.fillRect(0, 0, 64, 128);
+  for (let f = 0; f < 8; f++) {
+    gm.fillStyle = "#c9c2b5";
+    gm.fillRect(0, f * 16 + 13, 64, 3);
+    for (let k = 0; k < 4; k++) {
+      const [x, y] = [k * 16 + 3, f * 16 + 3];
+      gm.fillStyle = "#3a4450";
+      gm.fillRect(x, y, 10, 9);
+      const lit = rand();
+      if (lit < 0.3) {
+        ge.fillStyle = lit < 0.24 ? "#ffcf80" : "#fff1d6";
+        ge.fillRect(x, y, 10, 9);
+      }
     }
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return [cm, ce].map((c) => {
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 4;
+    return t;
+  }) as [THREE.CanvasTexture, THREE.CanvasTexture];
 }
+
+/** Facade colours: sandstone, brick, concrete, render, terracotta, glass, charcoal, ochre. */
+const FACADES = [
+  "#c9a77c",
+  "#a0583f",
+  "#a8a39a",
+  "#e4e0d6",
+  "#b8714e",
+  "#7d98a0",
+  "#6b6e74",
+  "#c49a52",
+];
+
+function facadeMaterial(
+  pair: [THREE.CanvasTexture, THREE.CanvasTexture],
+  w: number,
+  h: number,
+  color = "#ffffff",
+): THREE.MeshStandardMaterial {
+  const copy = (t: THREE.Texture) => {
+    const c = t.clone();
+    c.needsUpdate = true;
+    c.repeat.set(Math.max(1, w / 12), Math.max(0.5, h / 24));
+    return c;
+  };
+  const [map, em] = [copy(pair[0]), copy(pair[1])];
+  const m = new THREE.MeshStandardMaterial({
+    color,
+    map,
+    emissive: "#ffffff",
+    emissiveMap: em,
+    emissiveIntensity: 1,
+    roughness: 0.75,
+    metalness: 0.05,
+  });
+  m.userData.keepColor = true;
+  return m;
+}
+
+/** Asphalt with a dashed centre line only; kerbs mark the edges. */
+const streetTexture = (rand: () => number) =>
+  canvasTexture(128, 64, (g) => {
+    g.fillStyle = "#1b1d21";
+    g.fillRect(0, 0, 128, 64);
+    speckle(g, rand, 500, ["#202328", "#16181b", "#25282d"]);
+    g.fillStyle = "#d6d3c8";
+    g.fillRect(8, 31, 40, 2);
+  });
 
 function canvasTexture(
   w: number,
@@ -320,6 +391,275 @@ const LAYOUTS: Record<
   ],
 };
 
+/** A straight road: centre line from a to b and half its width (sim metres, three.js x/z). */
+export interface RoadSeg {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  half: number;
+}
+/** Axis-aligned building footprint: centre and half extents. */
+interface Lot {
+  x: number;
+  z: number;
+  hw: number;
+  hd: number;
+}
+
+/** Buildings near a flight line stay at or below this height (lowest cruise altitude is 20 m). */
+export const FLIGHT_CEILING_M = 10;
+/** Horizontal distance from a home-to-incident flight line inside which that ceiling applies. */
+export const FLIGHT_CORRIDOR_M = 120;
+const CELL = 64;
+const LIMIT = 860;
+const STREET_HALF = 5;
+
+const lotRoadGap = (l: Lot, r: RoadSeg) =>
+  segDist(l.x, l.z, r.ax, r.az, r.bx, r.bz) - Math.hypot(l.hw, l.hd) - r.half;
+const lotsOverlap = (a: Lot, b: Lot, pad: number) =>
+  Math.abs(a.x - b.x) < a.hw + b.hw + pad && Math.abs(a.z - b.z) < a.hd + b.hd + pad;
+
+/** Roads of a site, shared by the renderer and the placement checks. */
+export function siteRoads(s: MissionSnapshot): RoadSeg[] {
+  const ix = s.incident.position.x;
+  const iz = -s.incident.position.y;
+  const home = s.drones[0]?.home ?? { x: 0, y: 0, z: 0 };
+  const len = Math.hypot(ix - home.x, iz + home.y) || 1;
+  const [ux, uz] = [(ix - home.x) / len, (iz + home.y) / len];
+  // The access road runs parallel to the home-to-incident line, at least 20 m clear of every pad.
+  const side = s.drones.map((d) => (d.home.x - home.x) * -uz + (-d.home.y + home.y) * ux);
+  const [hi, lo] = [Math.max(0, ...side) + 20, Math.min(0, ...side) - 20];
+  const c = hi <= -lo ? hi : lo;
+  const [ox, oz] = [home.x - uz * c, -home.y + ux * c];
+  let t1 = len + 60;
+  const traffic = s.incident.category === "TRAFFIC";
+  if (traffic && Math.abs(uz) > 0.05) {
+    // End at the near edge of the highway instead of crossing it.
+    const t = ((oz < iz ? iz - 15 : iz + 15) - oz) / uz;
+    if (t > 0) t1 = t;
+  }
+  const out: RoadSeg[] = [
+    { ax: ox - ux * 60, az: oz - uz * 60, bx: ox + ux * t1, bz: oz + uz * t1, half: 5 },
+  ];
+  if (traffic) out.push({ ax: ix - 700, az: iz, bx: ix + 700, bz: iz, half: 15 });
+  return out;
+}
+
+/**
+ * Background city blocks on a street grid around the site. Purely visual: blocks keep clear
+ * of the incident, the pads, every road and the named buildings, and any block within
+ * FLIGHT_CORRIDOR_M of a home-to-incident flight line is at most FLIGHT_CEILING_M tall.
+ * Returns the footprints it placed.
+ */
+function addDistrict(
+  g: THREE.Group,
+  s: MissionSnapshot,
+  rand: () => number,
+  roads: RoadSeg[],
+  named: Lot[],
+): Lot[] {
+  const ix = s.incident.position.x;
+  const iz = -s.incident.position.y;
+  const homes = s.drones.map((d) => [d.home.x, -d.home.y] as const);
+  const fire = s.incident.category === "FIRE";
+  const pathDist = (x: number, z: number) =>
+    Math.min(...homes.map(([ax, az]) => segDist(x, z, ax, az, ix, iz)));
+  const site = (x: number, z: number, r: number) =>
+    Math.hypot(x - ix, z - iz) < 110 + r ||
+    (fire && x > ix - 175 - r && x < ix + 135 + r && z > iz - 115 - r && z < iz + 185 + r) ||
+    homes.some(([ax, az]) => Math.hypot(x - ax, z - az) < 70 + r);
+  const lotFree = (l: Lot) =>
+    !site(l.x, l.z, Math.hypot(l.hw, l.hd)) &&
+    roads.every((r) => lotRoadGap(l, r) > 6) &&
+    named.every((n) => !lotsOverlap(l, n, 24));
+
+  // Footprints: 4 small, 2 long (either way round) or 1 large per block.
+  const feet: [number, number][] = [
+    [18, 18],
+    [18, 40],
+    [40, 18],
+    [34, 34],
+    [40, 30],
+  ];
+  const heights = [8, 10, 14, 20, 28, 40, 55, 75, 100];
+  const placed: Lot[] = [];
+  const groups = new Map<string, { m: THREE.Matrix4; c: THREE.Color }[]>();
+  const walks: THREE.Matrix4[] = [];
+  const put = (fi: number, x: number, z: number) => {
+    const [w, d] = feet[fi]!;
+    const l = { x, z, hw: w / 2, hd: d / 2 };
+    if (!lotFree(l)) return;
+    const r = Math.hypot(l.hw, l.hd);
+    const pd = pathDist(x, z) - r;
+    if (pd < 25) return;
+    const far = Math.min(1, Math.hypot(x - ix, z - iz) / 700);
+    let hi = Math.min(heights.length - 1, Math.floor(rand() ** 1.6 * (3 + far * 6.5)));
+    if (fi >= 3 && rand() < 0.3) hi = Math.min(heights.length - 1, hi + 2);
+    if (pd < FLIGHT_CORRIDOR_M) hi = Math.min(hi, 1);
+    const key = `${fi}:${hi}`;
+    const list = groups.get(key) ?? [];
+    list.push({
+      m: at(x, heights[hi]! / 2, z),
+      c: new THREE.Color(FACADES[Math.floor(rand() * FACADES.length)]!),
+    });
+    groups.set(key, list);
+    placed.push(l);
+  };
+  for (let x = -LIMIT + CELL / 2; x < LIMIT; x += CELL) {
+    for (let z = -LIMIT + CELL / 2; z < LIMIT; z += CELL) {
+      const kind = rand();
+      if (kind < 0.12) continue;
+      const before = placed.length;
+      if (kind < 0.5) {
+        for (const [ox, oz] of [
+          [-11, -11],
+          [11, -11],
+          [-11, 11],
+          [11, 11],
+        ] as const)
+          if (rand() > 0.15) put(0, x + ox, z + oz);
+      } else if (kind < 0.78) {
+        const along = rand() < 0.5;
+        for (const o of [-11, 11]) put(along ? 1 : 2, x + (along ? o : 0), z + (along ? 0 : o));
+      } else {
+        put(rand() < 0.5 ? 3 : 4, x, z);
+      }
+      if (placed.length > before)
+        walks.push(at(x, 0.12, z, 0, -Math.PI / 2, CELL - 10, CELL - 10, 1));
+    }
+  }
+
+  const pair = facadeTextures(rand);
+  const roof = new THREE.MeshStandardMaterial({ color: "#8d887f", roughness: 0.9 });
+  roof.userData.keepColor = true;
+  for (const [key, list] of groups) {
+    const [fi, hi] = key.split(":").map(Number) as [number, number];
+    const [w, d] = feet[fi]!;
+    const h = heights[hi]!;
+    const side = facadeMaterial(pair, Math.max(w, d), h);
+    const m = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(w, h, d),
+      [side, side, roof, roof, side, side],
+      list.length,
+    );
+    list.forEach((x, i) => {
+      m.setMatrixAt(i, x.m);
+      m.setColorAt(i, x.c);
+    });
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.userData.building = true;
+    g.add(m);
+  }
+  pair.forEach((t) => t.dispose());
+
+  const conc = concreteTexture(rand);
+  conc.repeat.set((CELL - 10) / 16, (CELL - 10) / 16);
+  const pave = instanced(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshStandardMaterial({ map: conc, roughness: 0.95 }),
+    walks,
+  );
+  pave.castShadow = false;
+  g.add(pave);
+
+  // Street grid: one asphalt strip per run of clear segments, kerbs only between junctions.
+  const nearRoad = (x: number, z: number, pad: number) =>
+    roads.some((r) => segDist(x, z, r.ax, r.az, r.bx, r.bz) < r.half + pad);
+  const segOk = (ax: number, az: number, bx: number, bz: number) => {
+    const pts = [0.15, 0.5, 0.85].map((k) => [ax + (bx - ax) * k, az + (bz - az) * k] as const);
+    return (
+      pts.every(([x, z]) => !site(x, z, -10)) &&
+      pts.filter(([x, z]) => nearRoad(x, z, 4)).length < 2 &&
+      named.every((n) =>
+        pts.every(([x, z]) => !lotsOverlap({ x, z, hw: STREET_HALF, hd: STREET_HALF }, n, 6)),
+      )
+    );
+  };
+  const stex = streetTexture(rand);
+  const kerbs: THREE.Matrix4[] = [];
+  const strip = (x0: number, z0: number, x1: number, z1: number, y: number) => {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const t = stex.clone();
+    t.needsUpdate = true;
+    t.repeat.set(len / 20, 1);
+    const yaw = -Math.atan2(z1 - z0, x1 - x0);
+    const r = new THREE.Mesh(
+      new THREE.PlaneGeometry(len + STREET_HALF * 2, STREET_HALF * 2),
+      new THREE.MeshStandardMaterial({ map: t, roughness: 0.85 }),
+    );
+    r.rotation.set(-Math.PI / 2, 0, yaw);
+    r.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
+    r.receiveShadow = true;
+    g.add(r);
+  };
+  for (const dir of [0, 1]) {
+    for (let a = -LIMIT; a <= LIMIT; a += CELL) {
+      let start: number | null = null;
+      const flush = (end: number) => {
+        if (start === null) return;
+        if (dir === 0) strip(start, a, end, a, 0.22);
+        else strip(a, start, a, end, 0.21);
+        start = null;
+      };
+      for (let b = -LIMIT; b < LIMIT; b += CELL) {
+        const [ax, az, bx, bz] = dir === 0 ? [b, a, b + CELL, a] : [a, b, a, b + CELL];
+        if (!segOk(ax, az, bx, bz)) {
+          flush(b);
+          continue;
+        }
+        start ??= b;
+        const [mx, mz] = [(ax + bx) / 2, (az + bz) / 2];
+        for (const side of [-1, 1]) {
+          const kx = dir === 0 ? mx : mx + side * (STREET_HALF + 0.3);
+          const kz = dir === 0 ? mz + side * (STREET_HALF + 0.3) : mz;
+          const half = (CELL - STREET_HALF * 2 - 2) / 2;
+          const ends =
+            dir === 0
+              ? [
+                  [kx - half, kz],
+                  [kx + half, kz],
+                ]
+              : [
+                  [kx, kz - half],
+                  [kx, kz + half],
+                ];
+          if ([[kx, kz], ...ends].some(([x, z]) => nearRoad(x!, z!, 1))) continue;
+          kerbs.push(at(kx, 0.18, kz, dir === 0 ? 0 : Math.PI / 2, 0, half * 2, 0.35, 0.6));
+        }
+      }
+      flush(LIMIT);
+    }
+  }
+  stex.dispose();
+  g.add(
+    instanced(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshStandardMaterial({ color: "#c9c4b8", roughness: 0.85 }),
+      kerbs,
+    ),
+  );
+  return placed;
+}
+
+/** True when (x, z) is on a background street of the grid. */
+const onGridStreet = (x: number, z: number) => {
+  const m = (v: number) => (((v + LIMIT) % CELL) + CELL) % CELL;
+  return (
+    Math.abs(x) < LIMIT &&
+    Math.abs(z) < LIMIT &&
+    (Math.min(m(x), CELL - m(x)) < STREET_HALF + 2 || Math.min(m(z), CELL - m(z)) < STREET_HALF + 2)
+  );
+};
+
+function segDist(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const vx = bx - ax;
+  const vz = bz - az;
+  const k = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / (vx * vx + vz * vz || 1)));
+  return Math.hypot(px - ax - k * vx, pz - az - k * vz);
+}
+
 /** Procedural site: ground, roads, named buildings, trees, the incident asset and drone pads. */
 export function buildSite(s: MissionSnapshot | null, label: Label): THREE.Group {
   const g = new THREE.Group();
@@ -409,16 +749,26 @@ export function buildSite(s: MissionSnapshot | null, label: Label): THREE.Group 
   const hz = -home.y;
   const dx = ix - hx;
   const dz = iz - hz;
-  road((hx + ix) / 2, (hz + iz) / 2 + 20, Math.hypot(dx, dz) + 120, 10, -Math.atan2(dz, dx));
+  const roads = siteRoads(s);
+  const access = roads[0]!;
+  road(
+    (access.ax + access.bx) / 2,
+    (access.az + access.bz) / 2,
+    Math.hypot(access.bx - access.ax, access.bz - access.az),
+    10,
+    -Math.atan2(dz, dx),
+  );
   const len = Math.hypot(dx, dz) || 1;
   const ux = dx / len;
   const uz = dz / len;
+  const ox = access.ax + ux * 60;
+  const oz = access.az + uz * 60;
   const poles: THREE.Matrix4[] = [];
   const heads: THREE.Matrix4[] = [];
   for (let t = 20; t < len; t += 45) {
     for (const side of [-1, 1]) {
-      const px = hx + ux * t - uz * 8 * side;
-      const pz = hz + uz * t + ux * 8 * side + 20;
+      const px = ox + ux * t - uz * 8 * side;
+      const pz = oz + uz * t + ux * 8 * side;
       poles.push(at(px, 5, pz));
       heads.push(at(px, 10, pz, -Math.atan2(uz, ux)));
     }
@@ -436,29 +786,52 @@ export function buildSite(s: MissionSnapshot | null, label: Label): THREE.Group 
     ),
   );
 
-  for (const b of LAYOUTS[s.incident.category] ?? []) {
-    const side = new THREE.MeshStandardMaterial({
-      map: windowTexture(rand),
-      emissive: "#ffffff",
-      emissiveMap: windowTexture(rand),
-      emissiveIntensity: 1.4,
-      roughness: 0.6,
-      metalness: 0.2,
-    });
-    const roof = new THREE.MeshStandardMaterial({ color: "#252f3d", roughness: 0.9 });
-    const m = block(b.w, b.h, b.d, ix + b.dx, iz - b.dy, side);
-    (m.material as THREE.Material[] | THREE.Material) = [side, side, roof, roof, side, side];
-    for (let k = 0; k < 2; k++) {
-      const u = block(4 + rand() * 4, 2.5, 3 + rand() * 3, 0, 0, "#3b4552");
-      u.position.set(
-        ix + b.dx + (rand() - 0.5) * b.w * 0.6,
-        b.h + 1.25,
-        iz - b.dy + (rand() - 0.5) * b.d * 0.6,
+  const named: Lot[] = [];
+  const pair = facadeTextures(rand);
+  const roofMat = new THREE.MeshStandardMaterial({ color: "#5d5a55", roughness: 0.9 });
+  roofMat.userData.keepColor = true;
+  (LAYOUTS[s.incident.category] ?? []).forEach((b, n) => {
+    // Nudge a building off any road it would sit on: nearest clear spot on a 6 m spiral.
+    let lot: Lot = { x: ix + b.dx, z: iz - b.dy, hw: b.w / 2, hd: b.d / 2 };
+    const clear = (l: Lot) =>
+      roads.every((r) => lotRoadGap(l, r) > 4) &&
+      named.every((o) => !lotsOverlap(l, o, 8)) &&
+      s.drones.every(
+        (d) => Math.hypot(l.x - d.home.x, l.z + d.home.y) > Math.hypot(l.hw, l.hd) + 30,
       );
+    for (let k = 1; !clear(lot) && k < 60; k++) {
+      const ang = k * 2.39996;
+      const rad = 6 * Math.sqrt(k) * 2;
+      lot = { ...lot, x: ix + b.dx + Math.cos(ang) * rad, z: iz - b.dy + Math.sin(ang) * rad };
     }
-    tag(b.name, ix + b.dx, b.h + 6, iz - b.dy);
-    apron(ix + b.dx, iz - b.dy, b.w + 24, b.d + 24);
-  }
+    named.push(lot);
+    // Near a flight line, stay well below the lowest cruise altitude.
+    const onPath = s.drones.some(
+      (d) =>
+        segDist(lot.x, lot.z, d.home.x, -d.home.y, ix, iz) - Math.hypot(lot.hw, lot.hd) <
+        FLIGHT_CORRIDOR_M,
+    );
+    const h = onPath ? Math.min(b.h, FLIGHT_CEILING_M) : b.h;
+    const side = facadeMaterial(pair, Math.max(b.w, b.d), h, FACADES[(n * 3 + 1) % FACADES.length]);
+    const m = block(b.w, h, b.d, lot.x, lot.z, side);
+    (m.material as THREE.Material[] | THREE.Material) = [side, side, roofMat, roofMat, side, side];
+    m.userData.building = true;
+    if (!onPath) {
+      for (let k = 0; k < 2; k++) {
+        const u = block(4 + rand() * 4, 2.5, 3 + rand() * 3, 0, 0, "#6b6a66");
+        u.position.set(
+          lot.x + (rand() - 0.5) * b.w * 0.6,
+          h + 1.25,
+          lot.z + (rand() - 0.5) * b.d * 0.6,
+        );
+      }
+    }
+    tag(b.name, lot.x, h + 6, lot.z);
+    apron(lot.x, lot.z, b.w + 24, b.d + 24);
+  });
+  pair.forEach((t) => t.dispose());
+
+  const district = addDistrict(g, s, rand, roads, named);
 
   if (s.incident.category === "FIRE") {
     const panelMat = new THREE.MeshPhysicalMaterial({
@@ -473,7 +846,7 @@ export function buildSite(s: MissionSnapshot | null, label: Label): THREE.Group 
     for (let r = -4; r <= 4; r++) {
       for (let c = -3; c <= 3; c++) {
         const [qx, qz] = [ix + c * 34 - 20, iz + r * 18 + 70];
-        if (Math.abs((qx - hx) * uz - (qz - hz - 20) * ux) < 19) continue;
+        if (Math.abs((qx - ox) * uz - (qz - oz) * ux) < 19) continue;
         const panel = block(26, 1, 8, qx, qz, panelMat);
         panel.position.y = 2;
         panel.rotation.x = -0.35;
@@ -621,6 +994,9 @@ export function buildSite(s: MissionSnapshot | null, label: Label): THREE.Group 
     const z = iz + (rand() - 0.5) * 900;
     if (Math.hypot(x - ix, z - iz) < s.incident.hazardRadiusM * 3) continue;
     if (s.drones.some((d) => Math.hypot(x - d.home.x, z + d.home.y) < 40)) continue;
+    if (roads.some((r) => segDist(x, z, r.ax, r.az, r.bx, r.bz) < r.half + 3)) continue;
+    if (onGridStreet(x, z)) continue;
+    if ([...named, ...district].some((l) => lotsOverlap(l, { x, z, hw: 0, hd: 0 }, 4))) continue;
     spots.push({ x, z, h: 4 + rand() * 4 });
   }
   const frond = new THREE.BoxGeometry(0.9, 0.06, 5);

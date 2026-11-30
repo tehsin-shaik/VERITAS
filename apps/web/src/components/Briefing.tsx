@@ -74,7 +74,9 @@ export function Briefing(props: { preset: PresetView | undefined; site: MissionS
         <li>Every frame is checked: signatures, physics, GNSS against visual odometry and IMU.</li>
         <li>On scene, VERITAS recommends an action. Nothing runs until you approve it.</li>
       </ol>
-      <p className="muted small">Pick a scenario above and press Start scenario.</p>
+      <p className="muted small">
+        Pick another scenario at the top right, then press Start scenario.
+      </p>
     </div>
   );
 }

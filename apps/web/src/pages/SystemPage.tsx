@@ -1,7 +1,28 @@
 import { useEffect, useState } from "react";
 import type { MissionStore } from "../state/store.js";
 import { api, type SystemStatus } from "../lib/api.js";
-import { Badge, Card } from "../components/ui.js";
+import { Card } from "../components/ui.js";
+import { DEMO } from "../lib/demo.js";
+import { SystemMap } from "../components/SystemMap.js";
+import { DronePreview } from "../components/DronePreview.js";
+import detectorsFig from "../../../../docs/results/figures/detectors.svg?url";
+import heldoutFig from "../../../../docs/results/figures/heldout.svg?url";
+import llmFig from "../../../../docs/results/figures/llm-attack.svg?url";
+import ablationFig from "../../../../docs/results/figures/ablation.svg?url";
+import swarmFig from "../../../../docs/results/figures/swarm.svg?url";
+import reportPdf from "../../../../docs/report/veritas.pdf?url";
+
+const FIGURES: [string, string, string][] = [
+  [
+    detectorsFig,
+    "Detector comparison",
+    "Stealthy GNSS drift, realistic sensors, 90 runs per point",
+  ],
+  [heldoutFig, "Held-out scenario", "Trained on two scenarios, tested on the unseen third"],
+  [llmFig, "LLM advisor under attack", "Spoofing and prompt injection, 15 calls per bar"],
+  [ablationFig, "Defence ablation", "Three GNSS attacks, 90 runs per bar"],
+  [swarmFig, "Swarm trust", "Lying responder and false accusers, 30 runs per point"],
+];
 
 type Kind = "REAL" | "SIMULATED" | "PX4 SITL" | "NOT CONNECTED";
 
@@ -11,6 +32,29 @@ const TONE: Record<Kind, "ok" | "warn" | "info" | "muted"> = {
   "PX4 SITL": "info",
   "NOT CONNECTED": "muted",
 };
+
+const KIND_LABEL: Record<Kind, string> = {
+  REAL: "Real code",
+  SIMULATED: "Simulated",
+  "PX4 SITL": "PX4 SITL",
+  "NOT CONNECTED": "Not connected",
+};
+
+/** Outlined status tag, right-aligned in rows and card headers. */
+function Tag(props: { kind: Kind }) {
+  return <span className={`tag ${TONE[props.kind]}`}>{props.kind}</span>;
+}
+
+/** A coloured dot and a plain label; calmer than a badge for long lists. */
+function KindTag(props: { kind: Kind }) {
+  return <span className={`kind ${TONE[props.kind]}`}>{KIND_LABEL[props.kind]}</span>;
+}
+
+const PHASES: [string, number][] = [
+  ["On the drone", 0],
+  ["In the gateway", 4],
+  ["For the operator", 8],
+];
 
 interface Stage {
   name: string;
@@ -55,6 +99,7 @@ function stages(px4: boolean, ai: boolean): Stage[] {
         "GNSS jump against the airframe's speed limit",
         "GNSS against visual odometry and IMU",
         "Satellite signal uniformity",
+        "Optional learned (autoencoder) or statistical detector; the default is the rules",
       ],
       stops: ["GNSS spoofing (jumps and slow drift)", "A signed drone reporting false positions"],
       note: "The checks run for real; their thresholds come from the noise model, not real receivers.",
@@ -113,7 +158,7 @@ function stages(px4: boolean, ai: boolean): Stage[] {
       ],
       stops: ["Model errors turning into actions", "A slow or down provider stalling operators"],
       note: ai
-        ? "A model is configured on the gateway; its advice has not been evaluated."
+        ? "A model is configured on the gateway. It was evaluated under GNSS spoofing and prompt injection; see the report."
         : "No model configured; every answer comes from the rules.",
     },
     {
@@ -143,6 +188,12 @@ function stages(px4: boolean, ai: boolean): Stage[] {
 
 const VALIDATION: [string, Kind, string, string][] = [
   ["Mission simulation", "SIMULATED", "Validated", "Seeded runs, unit and property tests"],
+  [
+    "Telemetry anomaly detectors",
+    "SIMULATED",
+    "Validated in simulation",
+    "Rules, tuned rules, statistical and autoencoder compared over seeded runs (pnpm eval)",
+  ],
   ["Signatures, policy and audit chain", "REAL", "Validated", "Unit and integration tests"],
   [
     "Gateway API and event stream",
@@ -172,8 +223,8 @@ const VALIDATION: [string, Kind, string, string][] = [
   [
     "Live AI model",
     "NOT CONNECTED",
-    "Evaluated live, advisory only",
-    "openai/gpt-oss-120b on Groq: 14 of 14 live answers across the 7 presets (pnpm ai:eval)",
+    "Evaluated under attack, advisory only",
+    "gpt-oss-120b and gpt-oss-20b on Groq: clean, spoofed and prompt-injected runs (pnpm ai:attack-eval)",
   ],
   ["Real hardware and RF", "NOT CONNECTED", "Not yet", "No drones, receivers or radios"],
 ];
@@ -200,189 +251,267 @@ export function SystemPage(props: { store: MissionStore }) {
   const last = ai?.lastCall;
   const link = status?.px4;
   return (
-    <div className="analytics">
+    <div className="analytics system">
       <div className="page-head">
         <div>
           <h1>System</h1>
           <p className="hint">
-            How data moves from a drone to an operator, what is checked at each step, and which
-            parts are real code, simulated data or PX4 SITL. Nothing here has run on real hardware.
+            How data moves from a drone to the operator and what is checked on the way. Nothing here
+            has run on real hardware.
           </p>
-        </div>
-        <div className="head-tags">
-          <Badge tone={px4 ? "info" : "warn"}>{px4 ? "PX4 SITL" : "Simulation"}</Badge>
-          <Badge tone={ai?.configured ? "ok" : "muted"}>
-            {ai?.configured ? "AI model" : "Rules only"}
-          </Badge>
         </div>
       </div>
 
-      <Card title="Secure data flow" hint="Select a step to see its checks and what it stops">
-        <div className="pipeline">
-          {list.map((s, i) => (
-            <button
-              key={s.name}
-              className={`stage ${i === picked ? "active" : ""}`}
-              onClick={() => setPicked(i)}
-            >
-              <span className="stage-num">{i + 1}</span>
-              <strong>{s.name}</strong>
-              <Badge tone={TONE[s.kind]}>{s.kind}</Badge>
-            </button>
-          ))}
-        </div>
-        <div className="stage-detail">
-          <div>
-            <div className="stat-label">Checks</div>
-            <ul>
-              {stage.checks.map((x) => (
-                <li key={x}>{x}</li>
+      <Card title="Secure data flow" hint="Pick a step to see what it checks and what it stops">
+        <SystemMap
+          active={PHASES.reduce((z, [, at], i) => (picked >= at ? i : z), 0)}
+          onPick={(z) => setPicked(PHASES[z]![1])}
+        />
+        <div className="flow2">
+          <ol className="flow-list">
+            {list.map((st, i) => {
+              const phase = PHASES.find(([, at]) => at === i);
+              return (
+                <li key={st.name}>
+                  {phase && <div className="flow-phase">{phase[0]}</div>}
+                  <button
+                    className={`flow-item ${i === picked ? "active" : ""}`}
+                    onClick={() => setPicked(i)}
+                  >
+                    <span className="flow-num">{i + 1}</span>
+                    <span className="flow-name">{st.name}</span>
+                    <span className={`dot ${TONE[st.kind]}`} title={KIND_LABEL[st.kind]} />
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+          <div className="flow-detail">
+            <div className="flow-title">
+              <h3>
+                <span className="muted">{picked + 1}.</span> {stage.name}
+              </h3>
+              <KindTag kind={stage.kind} />
+            </div>
+            <p className="flow-note">{stage.note}</p>
+            <div className="flow-cols">
+              <div className="fx-panel ok">
+                <div className="fx-head">
+                  <span className="fx-badge">
+                    <svg viewBox="0 0 24 24">
+                      <path d="m6 12.5 4 4 8-9" />
+                    </svg>
+                  </span>
+                  <h4>Checks</h4>
+                </div>
+                <ul className="fx-list">
+                  {stage.checks.map((x) => (
+                    <li key={x}>
+                      <svg viewBox="0 0 24 24">
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="m8 12.5 3 3 5-6" />
+                      </svg>
+                      <span>{x}</span>
+                    </li>
+                  ))}
+                </ul>
+                <DronePreview holo className="fx-holo" />
+              </div>
+              <div className="fx-panel warn">
+                <div className="fx-head">
+                  <span className="fx-badge">
+                    <svg viewBox="0 0 24 24">
+                      <circle cx="12" cy="12" r="7" />
+                      <path d="m7 17 10-10" />
+                    </svg>
+                  </span>
+                  <h4>Stops</h4>
+                </div>
+                {stage.stops.length ? (
+                  <ul className="fx-list">
+                    {stage.stops.map((x) => (
+                      <li key={x}>
+                        <svg viewBox="0 0 24 24">
+                          <circle cx="12" cy="12" r="9" />
+                          <path d="m9 9 6 6M15 9l-6 6" />
+                        </svg>
+                        <span>{x}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="fx-empty">
+                    Nothing; this is the data source the later steps check.
+                  </p>
+                )}
+                <svg className="fx-warn" viewBox="0 0 100 90" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="fxw-face" x1="0" y1="0" x2="0.4" y2="1">
+                      <stop offset="0" stopColor="#fdba74" />
+                      <stop offset="0.55" stopColor="#f97316" />
+                      <stop offset="1" stopColor="#9a3412" />
+                    </linearGradient>
+                    <linearGradient id="fxw-edge" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0" stopColor="#ffedd5" stopOpacity="0.9" />
+                      <stop offset="1" stopColor="#ffedd5" stopOpacity="0" />
+                    </linearGradient>
+                    <filter id="fxw-glow" x="-40%" y="-40%" width="180%" height="180%">
+                      <feGaussianBlur stdDeviation="6" />
+                    </filter>
+                  </defs>
+                  <path
+                    d="M50 10 90 80H10z"
+                    fill="#f97316"
+                    opacity="0.45"
+                    filter="url(#fxw-glow)"
+                  />
+                  <path
+                    d="M45.7 12.5a5 5 0 0 1 8.6 0l35 61A5 5 0 0 1 85 81H15a5 5 0 0 1-4.3-7.5z"
+                    fill="url(#fxw-face)"
+                  />
+                  <path
+                    d="M47 16a3.5 3.5 0 0 1 6 0l12 21H35z"
+                    fill="url(#fxw-edge)"
+                    opacity="0.55"
+                  />
+                  <rect x="46" y="32" width="8" height="28" rx="4" fill="#431407" />
+                  <circle cx="50" cy="69" r="4.5" fill="#431407" />
+                </svg>
+              </div>
+            </div>
+            <div className="flow-legend">
+              {(Object.keys(KIND_LABEL) as Kind[]).map((k) => (
+                <KindTag key={k} kind={k} />
               ))}
-            </ul>
-          </div>
-          <div>
-            <div className="stat-label">Stops</div>
-            {stage.stops.length ? (
-              <ul>
-                {stage.stops.map((x) => (
-                  <li key={x}>{x}</li>
-                ))}
-              </ul>
-            ) : (
-              <p className="muted">Source of data; checked by the steps after it.</p>
-            )}
-          </div>
-          <div>
-            <div className="stat-label">Real or simulated</div>
-            <p>
-              <Badge tone={TONE[stage.kind]}>{stage.kind}</Badge>
-            </p>
-            <p className="muted">{stage.note}</p>
+            </div>
           </div>
         </div>
       </Card>
 
-      <div className="chart-row">
-        <Card title="AI advisor" hint="Decision support only; configured on the gateway">
-          <table className="table props">
-            <tbody>
-              <tr>
-                <td>Provider</td>
-                <td>{ai?.endpoint ?? "None (EDR_AI_BASE_URL not set)"}</td>
-              </tr>
-              <tr>
-                <td>Model</td>
-                <td>{ai?.model ?? "None (EDR_AI_MODEL not set)"}</td>
-              </tr>
-              <tr>
-                <td>API key</td>
-                <td>
-                  {ai?.keyConfigured ? "Set on the gateway" : "Not set"}
-                  <span className="muted"> · never sent to the browser</span>
-                </td>
-              </tr>
-              <tr>
-                <td>Deadline</td>
-                <td>{ai ? `${(ai.timeoutMs / 1000).toFixed(1)} s, then rules` : "—"}</td>
-              </tr>
-              <tr>
-                <td>Last call</td>
-                <td>
-                  {last ? (
-                    <>
-                      <Badge tone={last.source === "LIVE" ? "ok" : "warn"}>{last.source}</Badge>{" "}
-                      {last.reason ? `${last.reason.toLowerCase().replace(/_/g, " ")} · ` : ""}
-                      {last.latencyMs} ms · {ago(last.at)}
-                    </>
-                  ) : (
-                    "No calls since the gateway started"
-                  )}
-                </td>
-              </tr>
-              <tr>
-                <td>Fallback order</td>
-                <td>
-                  <ol className="fallback">
-                    {ai?.configured && <li>Configured model, within the deadline</li>}
-                    <li>Deterministic rules (always available)</li>
-                  </ol>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <p className="hint">
-            No model is trained for this project. Any OpenAI-compatible hosted or local model can be
-            plugged in; dispatch, quarantine and actuation stay in the deterministic core.
-          </p>
-        </Card>
+      <div className="sys-row">
+        <div className="sys-stack">
+          <Card title="Simulated drone" right={<Tag kind="SIMULATED" />}>
+            <DronePreview />
+            <dl className="kv">
+              <dt>Model</dt>
+              <dd>Procedural quadcopter, as drawn in the twin</dd>
+              <dt>Navigation</dt>
+              <dd>GNSS, visual odometry, IMU (seeded noise)</dd>
+              <dt>Message signing</dt>
+              <dd>Ed25519 key per drone</dd>
+              <dt>Flight model</dt>
+              <dd>Built-in, or PX4 SITL for one drone</dd>
+              <dt>Fleet</dt>
+              <dd>5 in the fire, 2 in the crash and the drop</dd>
+            </dl>
+            <p className="sys-note">
+              No airframe has been built or flown; this is the simulation model.
+            </p>
+          </Card>
 
-        <Card title="Integrations" hint="Simulators and clients connected to this gateway">
-          <table className="table props">
-            <tbody>
-              <tr>
-                <td>PX4 SITL</td>
-                <td>
-                  {link ? (
-                    <>
-                      <Badge tone={link.link === "CONNECTED" ? "ok" : "crit"}>{link.link}</Badge>{" "}
-                      {link.droneId} · {link.mode} · {link.armed ? "armed" : "disarmed"}
-                      {link.heartbeatAgeS !== null &&
-                        ` · heartbeat ${link.heartbeatAgeS.toFixed(1)} s ago`}
-                    </>
-                  ) : (
-                    <span className="muted">Off · start the gateway with EDR_PX4_DRONE=ER-02</span>
-                  )}
-                </td>
-              </tr>
-              <tr>
-                <td>Rest of the fleet</td>
-                <td>Built-in simulation</td>
-              </tr>
-              <tr>
-                <td>ROS 2 bridge</td>
-                <td>
-                  Separate read-only client in <span className="mono">sim/ros2_ws</span>; publishes{" "}
-                  <span className="mono">/edr/…</span> topics
-                </td>
-              </tr>
-              <tr>
-                <td>Event-stream clients</td>
-                <td>
-                  {status ? status.eventClients : "—"}
-                  <span className="muted"> · browsers and ROS 2 bridges</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </Card>
+          <Card title="AI advisor" right={<Tag kind={ai?.configured ? "REAL" : "NOT CONNECTED"} />}>
+            <dl className="kv">
+              <dt>Model</dt>
+              <dd>{ai?.model ?? (DEMO ? "Rules (recorded demo)" : "Rules only")}</dd>
+              <dt>Provider</dt>
+              <dd>{ai?.endpoint ?? "Not configured"}</dd>
+              <dt>API key</dt>
+              <dd>{ai?.keyConfigured ? "Set, server-side only" : "Not set"}</dd>
+              <dt>Deadline</dt>
+              <dd>{ai ? `${(ai.timeoutMs / 1000).toFixed(1)} s, then rules` : "—"}</dd>
+              <dt>Last call</dt>
+              <dd>
+                {last ? (
+                  <>
+                    {last.source === "LIVE" ? "AI" : "Rules"}
+                    {last.reason ? ` · ${last.reason.toLowerCase().replace(/_/g, " ")}` : ""} ·{" "}
+                    {last.latencyMs} ms · {ago(last.at)}
+                  </>
+                ) : DEMO ? (
+                  "None in the recorded demo"
+                ) : (
+                  "None yet"
+                )}
+              </dd>
+            </dl>
+            <p className="sys-note">
+              Fallback order: {ai?.configured ? "configured model within the deadline → " : ""}
+              deterministic rules, always available. Advice is labelled AI or rules and never
+              actuates; dispatch, quarantine and actuation stay in the deterministic core.
+              {!ai?.configured &&
+                " To use a model, set EDR_AI_BASE_URL and EDR_AI_MODEL on the gateway."}
+            </p>
+          </Card>
+        </div>
+        <div className="sys-stack">
+          <Card title="What is real vs simulated">
+            <ul className="rows">
+              {VALIDATION.map(([layer, preset, result, how]) => {
+                const kind = layer === "Live AI model" && ai?.configured ? "REAL" : preset;
+                return (
+                  <li key={layer}>
+                    <div>
+                      <div className="row-title">{layer}</div>
+                      <div className="row-sub">
+                        <span className={result === "Not yet" ? "warn" : "ok"}>{result}</span> ·{" "}
+                        {how}
+                      </div>
+                    </div>
+                    <Tag kind={kind} />
+                  </li>
+                );
+              })}
+            </ul>
+          </Card>
+
+          <Card title="Integrations" right={<Tag kind={link ? "PX4 SITL" : "SIMULATED"} />}>
+            <dl className="kv">
+              <dt>PX4 SITL</dt>
+              <dd>
+                {link
+                  ? `${link.link.toLowerCase()} · ${link.droneId} · ${link.mode} · ${link.armed ? "armed" : "disarmed"}${
+                      link.heartbeatAgeS !== null ? ` · ${link.heartbeatAgeS.toFixed(1)} s` : ""
+                    }`
+                  : "Off"}
+              </dd>
+              <dt>Rest of the fleet</dt>
+              <dd>Built-in simulation</dd>
+              <dt>ROS 2 bridge</dt>
+              <dd>Read-only client, /edr/… topics</dd>
+              <dt>Event-stream clients</dt>
+              <dd>{status ? status.eventClients : "—"}</dd>
+            </dl>
+            {!link && (
+              <p className="sys-note">
+                Start the gateway with <span className="mono">EDR_PX4_DRONE=ER-02</span> to fly one
+                drone on PX4 SITL. The ROS 2 bridge lives in{" "}
+                <span className="mono">sim/ros2_ws</span>.
+              </p>
+            )}
+          </Card>
+        </div>
       </div>
 
-      <Card title="What is real and what is simulated" hint="What has been tested, and how">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Layer</th>
-              <th>Kind</th>
-              <th>Status</th>
-              <th>Evidence</th>
-            </tr>
-          </thead>
-          <tbody>
-            {VALIDATION.map(([layer, preset, result, how]) => {
-              const kind = layer === "Live AI model" && ai?.configured ? "REAL" : preset;
-              return (
-                <tr key={layer}>
-                  <td>{layer}</td>
-                  <td>
-                    <Badge tone={TONE[kind]}>{kind}</Badge>
-                  </td>
-                  <td className={result === "Not yet" ? "warn" : "ok"}>{result}</td>
-                  <td className="muted">{how}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+      <Card
+        title="Research results"
+        hint="Figures from the technical report, rebuilt from the checked-in CSVs"
+        right={
+          <a className="btn-link" href={reportPdf} target="_blank" rel="noreferrer">
+            Read the report (PDF)
+          </a>
+        }
+      >
+        <div className="figs">
+          {FIGURES.map(([src, title, sub]) => (
+            <a key={title} className="fig" href={src} target="_blank" rel="noreferrer">
+              <div className="fig-img">
+                <img src={src} alt={title} loading="lazy" />
+              </div>
+              <div className="fig-title">{title}</div>
+              <div className="fig-sub">{sub}</div>
+            </a>
+          ))}
+        </div>
       </Card>
     </div>
   );

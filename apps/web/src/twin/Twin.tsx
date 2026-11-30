@@ -82,6 +82,31 @@ void main() {
 }`,
 };
 
+const NIGHT = new THREE.Color("#161b22");
+const EDGE = new THREE.LineBasicMaterial({ color: "#e2e8f0", transparent: true, opacity: 0.12 });
+
+/** Night look: darken the daylight materials and trace building edges in cyan. */
+function nightify(root: THREE.Object3D) {
+  const seen = new Set<THREE.Material>();
+  const meshes: THREE.Mesh[] = [];
+  root.traverse((o) => {
+    if (o instanceof THREE.Mesh) meshes.push(o);
+  });
+  const box = new THREE.Box3();
+  for (const m of meshes) {
+    for (const mat of [m.material].flat()) {
+      if (seen.has(mat) || !(mat instanceof THREE.MeshStandardMaterial)) continue;
+      seen.add(mat);
+      if (!mat.userData.keepColor) mat.color.lerp(NIGHT, 0.35);
+    }
+    if (m instanceof THREE.InstancedMesh || m.geometry.attributes.position!.count > 200) continue;
+    box.setFromObject(m);
+    if (box.max.y - box.min.y > 6) {
+      m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 30), EDGE));
+    }
+  }
+}
+
 /** The physical sky is far brighter than the lit site; scale it so it stays under the bloom threshold. */
 function dimmed(sky: Sky): Sky {
   sky.material.fragmentShader = sky.material.fragmentShader.replace(
@@ -91,11 +116,29 @@ function dimmed(sky: Sky): Sky {
   return sky;
 }
 
+/** A soft round sprite so spray droplets read as mist rather than square points. */
+function dropletTexture(): THREE.Texture | null {
+  if (typeof document === "undefined") return null;
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const g = c.getContext("2d");
+  if (!g) return null;
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, "rgba(255,255,255,1)");
+  grad.addColorStop(0.5, "rgba(255,255,255,0.8)");
+  grad.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+
 export function Twin(props: {
   store: MissionStore;
   tracked: string | null;
   /** The selected preset's site and parked fleet, drawn until a mission starts. */
   preview?: MissionSnapshot | null;
+  /** Overrides the chosen camera mode while set (the guided intro). */
+  camera?: CameraMode | undefined;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<CameraMode>("AUTO");
@@ -105,8 +148,9 @@ export function Twin(props: {
       ? "FAST"
       : "HIGH",
   );
+  const [showLegend, setShowLegend] = useState(false);
   const latest = useRef({ ...props, mode, resetTick, quality });
-  latest.current = { ...props, mode, resetTick, quality };
+  latest.current = { ...props, mode: props.camera ?? mode, resetTick, quality };
   const modeRef = useRef(setMode);
   modeRef.current = setMode;
 
@@ -115,7 +159,7 @@ export function Twin(props: {
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.68;
+    renderer.toneMappingExposure = 1.1;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     el.appendChild(renderer.domElement);
@@ -145,8 +189,8 @@ export function Twin(props: {
     sky.material.uniforms["mieDirectionalG"]!.value = 0.8;
     sky.material.uniforms["sunPosition"]!.value.copy(sunDir);
     scene.add(sky);
-    const haze = new THREE.Color("#aeb3b6");
-    scene.fog = new THREE.FogExp2(haze, 0.00035);
+    const haze = new THREE.Color("#121925");
+    scene.fog = new THREE.FogExp2(haze, 0.0007);
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envScene = new THREE.Scene();
     const envSky = dimmed(new Sky());
@@ -169,8 +213,8 @@ export function Twin(props: {
     controls.addEventListener("start", () => {
       if (latest.current.mode === "AUTO") modeRef.current("ORBIT");
     });
-    scene.add(new THREE.HemisphereLight("#cfe3ff", "#5b5348", 0.35));
-    const sun = new THREE.DirectionalLight("#fff1e0", 3.8);
+    scene.add(new THREE.HemisphereLight("#c4d2ea", "#2b2620", 1.0));
+    const sun = new THREE.DirectionalLight("#ffe4c4", 2.2);
     sun.position.copy(sunDir).multiplyScalar(600);
     sun.castShadow = true;
     sun.shadow.mapSize.set(4096, 4096);
@@ -205,7 +249,7 @@ export function Twin(props: {
     const drones = new Map<string, { mesh: DroneMesh; tag: CSS2DObject; parked: boolean }>();
     const trails = new Map<string, Line2>();
     const plans = new Map<string, Line2>();
-    const trailMat = new LineMaterial({ color: glow("#38bdf8", 1.6), linewidth: 3 });
+    const trailMat = new LineMaterial({ color: glow("#38bdf8", 1.6), linewidth: 5 });
     const planMat = new LineMaterial({
       color: glow("#7dd3fc", 1.3),
       linewidth: 2,
@@ -227,6 +271,31 @@ export function Twin(props: {
       new THREE.BufferGeometry(),
       new THREE.LineDashedMaterial({ color: "#fbbf24", dashSize: 6, gapSize: 4 }),
     );
+    const fx = (color: string, opacity: number) =>
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+    const beacon = new THREE.Group();
+    beacon.add(
+      new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 220, 12, 1, true), fx("#fb7185", 0.55)),
+      new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 220, 16, 1, true), fx("#f43f5e", 0.07)),
+    );
+    const coneGeo = new THREE.ConeGeometry(1, 1, 40, 1, true);
+    coneGeo.translate(0, -0.5, 0);
+    coneGeo.rotateX(-Math.PI / 2);
+    const camCone = new THREE.Mesh(coneGeo, fx("#e2e8f0", 0.07));
+    const navRing = ring(1, "#5eead4", 0.75);
+    const plumb = new THREE.Line(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color: "#94a3b8", transparent: true, opacity: 0.5 }),
+    );
+    const footRing = ring(3, "#94a3b8", 0.6);
+    dynamic.add(beacon, camCone, navRing, plumb, footRing);
     dynamic.add(
       hazard,
       exclusion,
@@ -237,13 +306,32 @@ export function Twin(props: {
       ghostTag,
       ghostLine,
     );
-    const SPRAY = 160;
+    const SPRAY = 480;
     const sprayGeo = new THREE.BufferGeometry();
     sprayGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(SPRAY * 3), 3));
     const spray = new THREE.Points(
       sprayGeo,
-      new THREE.PointsMaterial({ color: "#7dd3fc", size: 2.2, transparent: true, opacity: 0.85 }),
+      new THREE.PointsMaterial({
+        color: "#7dd3fc",
+        map: dropletTexture(),
+        size: 2.6,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
     );
+    const mist = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 48),
+      new THREE.MeshBasicMaterial({
+        color: "#7dd3fc",
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+      }),
+    );
+    mist.rotation.x = -Math.PI / 2;
+    scene.add(mist);
     // Spray is real water, so it stays visible to the onboard camera; overlays in `dynamic` do not.
     scene.add(spray);
 
@@ -341,6 +429,7 @@ export function Twin(props: {
         plans.clear();
         linesAt = -1;
         site = buildSite(s, label);
+        nightify(site);
         scene.add(site);
         if (s) {
           const p = toThree(s.incident.position);
@@ -456,20 +545,46 @@ export function Twin(props: {
           ghostLine.computeLineDistances();
         }
 
+        beacon.visible = active;
+        beacon.position.set(inc.x, 110, inc.z);
+        const flying = Boolean(a?.airborne);
+        camCone.visible = navRing.visible = plumb.visible = footRing.visible = flying;
+        if (a && flying) {
+          const p = toThree(a.pos);
+          const dist = p.distanceTo(inc);
+          camCone.visible = dist < 220;
+          camCone.position.copy(p);
+          camCone.lookAt(inc);
+          const r = Math.max(6, s.incident.hazardRadiusM * 0.5);
+          camCone.scale.set(r, r, dist);
+          const navErr = Math.hypot(a.nav.x - a.pos.x, a.nav.y - a.pos.y);
+          navRing.position.copy(p);
+          navRing.scale.setScalar(10 + navErr * 3);
+          plumb.geometry.setFromPoints([p, new THREE.Vector3(p.x, 0.5, p.z)]);
+          footRing.position.set(p.x, 0.5, p.z);
+        }
+
         spray.visible = s.state === "MITIGATING" && Boolean(a);
+        mist.visible = spray.visible;
         if (spray.visible && a) {
           const from = toThree(a.pos);
           const pos = sprayGeo.getAttribute("position") as THREE.BufferAttribute;
           for (let i = 0; i < SPRAY; i++) {
-            const k = (time * 0.8 + i / SPRAY) % 1;
+            const k = (time * 0.7 + i / SPRAY) % 1;
+            // A cone of droplets that widens as it falls from the drone onto the asset.
+            const spread = 1 + k * 11;
+            const ang = i * 2.39996;
+            const r = spread * Math.sqrt(((i * 0.618034) % 1) + 0.05);
             pos.setXYZ(
               i,
-              from.x + (inc.x - from.x) * k + Math.sin(i * 12.9898) * 6,
-              from.y + (2 - from.y) * k * k,
-              from.z + (inc.z - from.z) * k + Math.cos(i * 78.233) * 6,
+              from.x + (inc.x - from.x) * k + Math.cos(ang) * r,
+              from.y - 1.5 + (2 - from.y) * k * k,
+              from.z + (inc.z - from.z) * k + Math.sin(ang) * r,
             );
           }
           pos.needsUpdate = true;
+          mist.position.set(inc.x, 0.6, inc.z);
+          mist.scale.setScalar(10 + Math.sin(time * 2) * 1.5);
         }
 
         const follow = (tracked && drones.get(tracked)) || (a && drones.get(a.id));
@@ -581,8 +696,8 @@ export function Twin(props: {
       }
       if (sun.castShadow !== high) sun.castShadow = high;
       // The scattering sky is costly per pixel; Fast mode uses a flat haze colour.
-      sky.visible = high;
-      scene.background = high ? null : haze;
+      sky.visible = false;
+      scene.background = haze;
       if (high) composer.render();
       else renderer.render(scene, camera);
       labels.render(scene, camera);
@@ -637,24 +752,33 @@ export function Twin(props: {
           >
             {quality === "HIGH" ? "HQ" : "Fast"}
           </button>
+          <button
+            title="Legend"
+            className={showLegend ? "active" : ""}
+            onClick={() => setShowLegend((v) => !v)}
+          >
+            ?
+          </button>
         </div>
       </div>
-      {mode === "ORBIT" && <div className="twin-note">Manual camera · press Auto to resume</div>}
-      <div className="twin-legend">
-        <span>
-          <i className="lg route" /> Route flown
-        </span>
-        <span>
-          <i className="lg plan" /> Planned route (station, then return to base)
-        </span>
-        <span>
-          <i className="lg hazard" /> Hazard / exclusion zone
-        </span>
-        <span>
-          <i className="lg spoof" /> Spoofed GNSS fix
-        </span>
-        <span className="muted">Drones drawn at {DRONE_SCALE}× scale</span>
-      </div>
+
+      {showLegend && (
+        <div className="twin-legend">
+          <span>
+            <i className="lg route" /> Route flown
+          </span>
+          <span>
+            <i className="lg plan" /> Planned route (station, then return to base)
+          </span>
+          <span>
+            <i className="lg hazard" /> Hazard / exclusion zone
+          </span>
+          <span>
+            <i className="lg spoof" /> Spoofed GNSS fix
+          </span>
+          <span className="muted">Drones drawn at {DRONE_SCALE}× scale</span>
+        </div>
+      )}
     </div>
   );
 }

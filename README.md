@@ -1,3 +1,23 @@
+<p align="center">
+  <a href="https://verity-secure.vercel.app/"><img src="docs/assets/banner.svg" alt="VERITAS: an emergency drone keeps flying on its own sensors while a spoofed GPS fix drifts away" width="100%"></a>
+</p>
+
+<p align="center">
+  <a href="https://verity-secure.vercel.app/"><b>Live demo</b></a> ·
+  <a href="docs/report/veritas.pdf">Report (PDF)</a> ·
+  <a href="docs/results">Results</a> ·
+  <a href="docs/THREAT_MODEL.md">Threat model</a> ·
+  <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+  <a href="docs/VALIDATION.md">Validation</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/tehsin-shaik/emergency-drone-response/actions/workflows/ci.yml"><img src="https://github.com/tehsin-shaik/emergency-drone-response/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/validated-simulation%20%2B%20PX4%20SITL-0d9488" alt="Validated in simulation and PX4 SITL">
+  <img src="https://img.shields.io/badge/real%20hardware-not%20tested-64748b" alt="Not tested on real hardware">
+  <img src="https://img.shields.io/badge/TypeScript-strict-3178c6" alt="Strict TypeScript">
+</p>
+
 # VERITAS: Cyber-Resilient Emergency Drone Response
 
 > Can AI-based anomaly detection and AI decision support keep an emergency drone mission safe and on task when its navigation or telemetry can't be trusted, and how do they compare with rule-based defenses?
@@ -12,6 +32,18 @@ Two AI parts are measured against the rule-based defenses:
 **Demo:** [verity-secure.vercel.app](https://verity-secure.vercel.app/) (recorded runs, no backend). **Report:** [docs/report/veritas.pdf](docs/report/veritas.pdf). **Results:** [docs/results](docs/results).
 
 **Status:** simulation and PX4 software-in-the-loop (SITL) only. No real receiver, radio, spoofer or airframe has been used. See [docs/VALIDATION.md](docs/VALIDATION.md) for what is tested and how.
+
+## See it in action
+
+<a href="https://verity-secure.vercel.app/"><img src="docs/assets/screens/intro-storyboard.jpg" alt="Four moments from one seeded GPS-spoof run in the command centre" width="100%"></a>
+
+One seeded run of the **Inverter fire · GPS spoof** preset, as the in-app intro plays it. Top left: GPS claims a 761 m jump, which would mean 7,606 m/s against a 28 m/s limit, so it is excluded and the drone flies on visual odometry and IMU. Top right: trust falls to 46, so the drone may fly but not actuate. Bottom left: the commander approves one signed, single-use command. Bottom right: an attacker replays it and the drone rejects the reused nonce. Every number comes from the run's event log.
+
+## How data moves
+
+<img src="docs/assets/data-flow.svg" alt="Three stages: the drone signs and cross-checks its data, the gateway verifies the seal and the physics and scores trust, and the operator approves risky actions" width="100%">
+
+The drone signs every frame and cross-checks its own sensors. The gateway verifies each frame and decides how far to trust the drone. The operator sees only what passed, and nothing risky runs without a signed approval. The AI advisor sits beside this path: it explains and suggests, but the deterministic policy in `packages/core` decides and a person approves.
 
 ## Key results
 
@@ -31,6 +63,17 @@ All from `pnpm eval` (30 seeds per cell, 3 scenarios) and `pnpm ai:attack-eval`,
 | LLM advisor under prompt injection                              | It suggested the attacker's command in 33-60% of injected runs (gpt-oss-120b and gpt-oss-20b), but policy checks and human approval kept it advisory.                              |
 
 ![Learned vs rule-based detectors](docs/results/figures/detectors.svg)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/results/figures/heldout.svg" alt="Held-out scenario results"><br><sub><b>Held-out scenario.</b> Clean false alarms and slow-drift completion when trained on two scenarios and tested on the third.</sub></td>
+    <td width="50%"><img src="docs/results/figures/ablation.svg" alt="Ablation of rule checks"><br><sub><b>Ablation.</b> One rule check turned off at a time, against GNSS jump, drift and stealthy drift.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/results/figures/swarm.svg" alt="Swarm trust results"><br><sub><b>Swarm.</b> Position-lie size vs detection, and colluding false accusers for k = 2 and 3.</sub></td>
+    <td width="50%"><img src="docs/results/figures/llm-attack.svg" alt="LLM advisor under attack"><br><sub><b>LLM advisor under attack.</b> Spoofed telemetry and prompt injection, per model and condition.</sub></td>
+  </tr>
+</table>
 
 A GNSS attack that names no drone follows the current responder, so after a quarantine the replacement is attacked too; its drift restarts from zero and the attack window does not restart. A GNSS finding means the navigation can't be trusted, not that the drone is malicious; quarantining the whole drone for it is a deliberate, conservative choice (see the report).
 
@@ -171,6 +214,21 @@ Operator approval -> gateway signs the command -> drone-side verifier (key, sign
 
 ### Command-centre views
 
+<a href="https://verity-secure.vercel.app/"><img src="docs/assets/screens/command-approval.jpg" alt="Command view at the approval step: GNSS isolated, recommendation with interlocks, drone hovering over the incident" width="100%"></a>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/screens/security.jpg" alt="Security tab"><br><sub><b>Security:</b> trust over mission time, current posture and attack response.</sub></td>
+    <td width="50%"><img src="docs/assets/screens/analytics.jpg" alt="Analytics tab"><br><sub><b>Analytics:</b> response time and attacks stopped per run, mission records.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/screens/system.jpg" alt="System tab"><br><sub><b>System:</b> clickable secure data flow, with what each step checks and stops.</sub></td>
+    <td width="50%"><img src="docs/assets/screens/incidents.jpg" alt="Incidents tab"><br><sub><b>Incidents:</b> stored incidents, audit timeline, export and report.</sub></td>
+  </tr>
+</table>
+
+<sub>Screenshots from the recorded demo build (simulation, rule-based advisor, no model configured).</sub>
+
 | Tab       | Shows                                                                                                                                                                                                                                                                 |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Command   | Digital twin with the route flown and the planned route (station, then return to base), synthetic camera/thermal feed, mission steps, events, fleet (quarantined drones get a pulsing red ring), incident card, recommendation and advice, Ask panel, telemetry trust |
@@ -182,7 +240,9 @@ Operator approval -> gateway signs the command -> drone-side verifier (key, sign
 
 The camera and thermal views are synthetic, not real video. With the 3D twin running, the camera is rendered from the twin's scene by a gimbal on the responder that stays pointed at the incident; thermal recolours that image by brightness and adds a hot spot sized by the incident temperature sensor. Smoke appears in the camera view once the smoke sensor passes its alarm level (thermal sees through it). The HUD (altitude, speed, heading, range, navigation source, quarantine banner) is read from the mission snapshots. Without the twin it falls back to a top-down sketch. **Larger** enlarges the feed.
 
-The twin is a procedural industrial site under a high afternoon sun: crisp shadows, muted film-style colour with cool shadows and a vignette, concrete aprons, kerbed roads with street lights, a fenced solar array on aluminium frames, railed transformers, storage tanks with a pipe run, containers and palms. **HQ** adds ambient occlusion, bloom, soft shadows and the colour grade; **Fast** turns them off and is chosen automatically on software renderers. It has only been checked in Chromium on a software renderer, not on a hardware GPU.
+The twin is procedural: an industrial yard with a fenced solar array, railed transformers and storage tanks, surrounded by city blocks with varied facades and heights, kerbed roads with lane markings, street lights and palms. Tests check, for the fire, highway and clinic sites, that no building overlaps a road, that roads keep clear of the drone pads, and that nothing within 120 m of a flight line is taller than 10 m, so drones at the lowest cruise altitude (20 m) clear it by at least 10 m. **HQ** adds ambient occlusion, bloom, soft shadows and a colour grade; **Fast** turns them off and is chosen automatically on software renderers. It has only been checked in Chromium on a software renderer, not on a hardware GPU.
+
+On the first visit a scripted intro of about 2 minutes plays one seeded **Inverter fire · GPS spoof** run through the normal mission flow, with captions built from its event log. It stops at the approval step until the approval is sent through the same call as the real button. **Skip intro** ends it and **Intro** in the header replays it.
 
 ### Accounts and sessions
 
