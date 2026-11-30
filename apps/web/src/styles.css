@@ -778,8 +778,13 @@ main {
 
 /* command-centre layout */
 .command-grid {
-  grid-template-columns: minmax(0, 1fr) 400px;
+  grid-template-columns: 400px minmax(0, 1fr);
   align-items: stretch;
+}
+@media (max-width: 1100px) {
+  .command-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .num {
   font-variant-numeric: tabular-nums;
@@ -1428,4 +1433,113 @@ button.link:hover {
 .mode-link:hover {
   opacity: 1;
   text-decoration: underline;
+}
+
+/* scenario briefing (before Start) */
+.briefing p {
+  margin: 0 0 8px;
+}
+.briefing h3 {
+  margin: 14px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.brief-attacks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.brief-attacks li {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--warn);
+  background: var(--panel-2);
+  border-radius: 0 8px 8px 0;
+  font-size: 13px;
+}
+.brief-attacks span {
+  color: var(--muted);
+}
+.brief-steps {
+  margin: 0 0 10px;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+/* story mode captions over the twin */
+.story {
+  position: absolute;
+  top: 52px;
+  left: 12px;
+  z-index: 3;
+  width: min(440px, calc(100% - 24px));
+  padding: 10px 12px;
+  background: rgba(6, 13, 24, 0.92);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  font-size: 13px;
+  animation: story-in 0.25s ease-out;
+}
+.story.ok {
+  border-left-color: var(--ok);
+}
+.story.warn {
+  border-left-color: var(--warn);
+}
+.story.crit {
+  border-left-color: var(--crit);
+}
+.story p {
+  margin: 4px 0;
+}
+.story-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.story-head strong {
+  flex: 1;
+  font-size: 14px;
+}
+.story-close {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.story-also {
+  color: var(--muted);
+  font-size: 12px;
+}
+.story .link {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 12px;
+}
+@keyframes story-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.timeline li.flash {
+  animation: flash 2.5s ease-out;
+}
+@keyframes flash {
+  0%,
+  40% {
+    background: rgba(56, 189, 248, 0.25);
+  }
 }

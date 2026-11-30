@@ -9,6 +9,8 @@ export function Timeline(props: {
   events: MissionEvent[];
   filter?: (e: MissionEvent) => boolean;
   limit?: number;
+  /** Event to flash, e.g. after "Show in events". */
+  highlight?: number | null;
 }) {
   const list = props.events
     .filter(props.filter ?? (() => true))
@@ -23,7 +25,11 @@ export function Timeline(props: {
   return (
     <ol className="timeline">
       {list.map((e) => (
-        <li key={e.seq} className={TONE[e.severity]}>
+        <li
+          key={e.seq}
+          id={`ev-${e.seq}`}
+          className={`${TONE[e.severity]}${e.seq === props.highlight ? " flash" : ""}`}
+        >
           <span className="tl-time">{fmtT(e.t)}</span>
           <span className={`tl-kind k-${e.kind.toLowerCase()}`}>{e.kind}</span>
           <span className="tl-text" title={e.text}>

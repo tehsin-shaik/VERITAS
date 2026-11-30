@@ -292,6 +292,7 @@ export function App() {
             operator={operator}
             tracked={tracked}
             preview={preview}
+            preset={presets.find((p) => p.id === presetId)}
             onTrack={(id) => setTracked((t) => (t === id ? null : id))}
           />
         )}

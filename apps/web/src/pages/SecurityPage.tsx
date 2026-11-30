@@ -46,10 +46,19 @@ const LAYERS = [
 export function SecurityPage(props: { store: MissionStore }) {
   const { snapshot: s, events } = props.store;
   const sec = s?.security;
-  const latency =
+  const lag =
     sec && sec.attackStartS !== null && sec.firstDetectionS !== null
-      ? `${(sec.firstDetectionS - sec.attackStartS).toFixed(1)} s`
-      : "—";
+      ? sec.firstDetectionS - sec.attackStartS
+      : null;
+  // Frames are 0.1 s apart, so a lag under that means the first spoofed frame was caught.
+  const latency =
+    lag === null
+      ? "—"
+      : lag < 0
+        ? "before attack"
+        : lag < 0.05
+          ? "first frame"
+          : `${lag.toFixed(1)} s`;
   const swarm = swarmVotes(events);
   const commandEvents = events.filter(
     (e) => e.type === "COMMAND_ACCEPTED" || e.type === "COMMAND_REJECTED",
