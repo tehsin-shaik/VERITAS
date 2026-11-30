@@ -79,6 +79,25 @@ export function introLines(e: MissionEvent, assetName: string): IntroLine[] {
           : "info";
   const line = (text: string, hold = 3): IntroLine => ({ text, tone, hold });
   const to = String(e.data?.to ?? "");
+  if (e.type === "SCENARIO_START")
+    return [line("All quiet. Sensors watch every inverter while the fleet waits on its pads.", 3)];
+  if (e.type === "STATE" && to === "EN_ROUTE") {
+    const id = after(e.text, ":").split(" ")[0] ?? "";
+    return [
+      line(`*${id}* is on its way. Every frame it sends is signed and checked on arrival.`, 3),
+    ];
+  }
+  if (e.type === "GNSS_SIGNAL_ANOMALY") {
+    const m = /(\d+) satellites within ([\d.]+) dB/.exec(e.text);
+    return m
+      ? [
+          line(
+            `*${m[1]} satellites* within ${m[2]} dB of each other. Real signals vary far more: this looks like a *spoofer.*`,
+            3,
+          ),
+        ]
+      : [];
+  }
   if (e.type === "STATE" && to === "DETECTED")
     return [line(`Sensors on *${assetName}* report ${sentence(after(e.text, ":"))}.`)];
   if (e.type === "STATE" && to === "ON_SCENE") return [line("On station over the incident.", 2.4)];

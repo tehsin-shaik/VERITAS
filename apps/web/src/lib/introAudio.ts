@@ -5,8 +5,10 @@
  */
 
 const BASE = `${import.meta.env.BASE_URL}intro-audio/`;
-const MUSIC_GAIN = 0.32;
-const DUCKED = 0.12;
+const MUSIC_GAIN = 0.6;
+const DUCKED = 0.25;
+/** Silence after a voiceover before the next caption, in seconds. */
+const BREATH = 0.45;
 
 /** A caption's text without its highlight markers. */
 export const plain = (text: string): string => text.replace(/\*/g, "").trim();
@@ -48,6 +50,12 @@ const VOICE = new Map<string, string>([
   ["An attacker replays that command. Rejected: nonce already used.", "24"],
   ["Contained at T+58 s.", "25"],
   ["Every step is in a hash-chained audit log.", "26"],
+  ["All quiet. Sensors watch every inverter while the fleet waits on its pads.", "27"],
+  ["ER-02 is on its way. Every frame it sends is signed and checked on arrival.", "28"],
+  [
+    "9 satellites within 0.09 dB of each other. Real signals vary far more: this looks like a spoofer.",
+    "29",
+  ],
 ]);
 
 /** The voiceover clip for a caption, if one was recorded. */
@@ -59,14 +67,17 @@ export const voiceFor = (text: string): string | undefined => {
 export type Cue = "whoosh" | "impact" | "tick" | "alert" | "confirm" | "reject" | "spray";
 const CUES: Cue[] = ["whoosh", "impact", "tick", "alert", "confirm", "reject", "spray"];
 const CUE_GAIN: Record<Cue, number> = {
-  whoosh: 0.5,
-  impact: 0.8,
-  tick: 0.35,
-  alert: 0.45,
-  confirm: 0.5,
+  whoosh: 0.45,
+  impact: 0.6,
+  tick: 0.5,
+  alert: 0.55,
+  confirm: 0.55,
   reject: 0.6,
-  spray: 0.35,
+  spray: 0.4,
 };
+
+/** The calm bed plays under the explainer and end card; the pulsed one under the run. */
+export type Mood = "calm" | "run";
 
 /** Sound cues for a caption of the run, with their delays in seconds. */
 export function cuesFor(text: string): [Cue, number][] {
@@ -83,6 +94,8 @@ export class IntroSound {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private music: GainNode | null = null;
+  private readonly beds: Partial<Record<Mood, GainNode>> = {};
+  private wanted: Mood = "calm";
   private voice: AudioBufferSourceNode | null = null;
   private voiceEnd = 0;
   private token = 0;
@@ -115,13 +128,23 @@ export class IntroSound {
       this.music.connect(this.master);
       for (const c of CUES) void this.load(`${c}.mp3`);
       for (const id of VOICE.values()) void this.load(`vo/${id}.mp3`);
-      const bed = await this.load("music.mp3");
-      if (bed && this.ctx === ctx) {
+      const [calm, run] = await Promise.all([this.load("music.mp3"), this.load("run.mp3")]);
+      // Both beds are the same 32 s loop in the same key, started together so they cross-fade in time.
+      const at = ctx.currentTime + 0.05;
+      for (const [mood, buf] of [
+        ["calm", calm],
+        ["run", run],
+      ] as const) {
+        if (!buf || this.ctx !== ctx) continue;
+        const g = ctx.createGain();
+        g.gain.value = mood === this.wanted ? 1 : 0;
+        g.connect(this.music);
         const src = ctx.createBufferSource();
-        src.buffer = bed;
+        src.buffer = buf;
         src.loop = true;
-        src.connect(this.music);
-        src.start();
+        src.connect(g);
+        src.start(at);
+        this.beds[mood] = g;
       }
     }
     await this.ctx?.resume();
@@ -136,9 +159,27 @@ export class IntroSound {
     if (this.ctx) this.master!.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
   }
 
+  /** Cross-fades to the bed for this part of the intro. */
+  mood(m: Mood): void {
+    this.wanted = m;
+    if (!this.ctx) return;
+    for (const [k, g] of Object.entries(this.beds))
+      g.gain.setTargetAtTime(k === m ? 1 : 0, this.ctx.currentTime, 1.2);
+  }
+
   /** True while a voiceover clip is still playing. */
   speaking(): boolean {
     return this.on && this.ctx !== null && this.ctx.currentTime < this.voiceEnd;
+  }
+
+  /** True when sound is on and this caption has a voiceover, so its clip sets the pace. */
+  voiced(text: string): boolean {
+    return this.on && this.ctx !== null && voiceFor(text) !== undefined;
+  }
+
+  /** True once the current voiceover, and a short breath after it, have finished. */
+  voiceDone(): boolean {
+    return this.ctx === null || this.ctx.currentTime >= this.voiceEnd + BREATH;
   }
 
   private stopVoice(): void {

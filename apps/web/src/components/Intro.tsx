@@ -340,11 +340,15 @@ export function Intro(props: {
       // A stalled main thread (scene build, tab in background) must not eat a caption's hold time.
       if (now - last > 1500) cur.current.at += now - last - 100;
       last = now;
-      // Slow the run while narration is behind, so captions match the scene.
-      latest.current.setSpeed?.(armed.current ? (queue.current.length > 0 ? 0.35 : 2.5) : 1);
-      // With sound on, a caption also stays up until its voiceover has finished.
-      const held =
-        (now - cur.current.at) / 1000 >= holdOf(cur.current.l) && !sound.current?.speaking();
+      // Slow the run while narration is behind, so captions match the scene; skip quickly through quiet stretches.
+      latest.current.setSpeed?.(armed.current ? (queue.current.length > 0 ? 0.35 : 4) : 1);
+      // With sound on, a voiced caption stays up exactly as long as its voiceover, so there are no
+      // silent gaps; otherwise it stays long enough to read.
+      const shown = (now - cur.current.at) / 1000;
+      const snd = sound.current;
+      const held = snd?.voiced(cur.current.l.text)
+        ? shown >= 1.6 && snd.voiceDone()
+        : shown >= holdOf(cur.current.l) && !snd?.speaking();
       if (armed.current) stepApproval(now, held);
       if (!held) return;
       if (!armed.current) {
@@ -360,6 +364,7 @@ export function Intro(props: {
         show(OPENING[o]!, now);
         if (o === HOOK + 1) sound.current?.cue("whoosh");
         if (o === TITLE) sound.current?.cue("impact");
+        if (o === TITLE + 1) sound.current?.cue("whoosh");
         return;
       }
       const next = queue.current.shift();
@@ -379,6 +384,8 @@ export function Intro(props: {
   }, [phase, camera]);
   useEffect(() => () => latest.current.setSpeed?.(1), []);
   useEffect(() => {
+    sound.current?.mood(phase === "run" ? "run" : "calm");
+    if (phase === "run") sound.current?.cue("whoosh");
     if (phase !== "end") return;
     sound.current?.cue("whoosh");
     sound.current?.cue("impact", 0.8);
