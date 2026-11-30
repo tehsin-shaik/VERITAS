@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { MissionEvent } from "@edr/protocol";
-import { introLines, words } from "../src/lib/intro.js";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { OPENING, introLines, words } from "../src/lib/intro.js";
+import { cuesFor, voiceFor } from "../src/lib/introAudio.js";
 
 const ev = (type: string, text: string, data: MissionEvent["data"], severity = "WARN") =>
   ({ seq: 1, t: 23.5, kind: "SECURITY", type, severity, text, data }) as MissionEvent;
@@ -46,5 +49,31 @@ describe("intro narration", () => {
       true,
       true,
     ]);
+  });
+});
+
+describe("intro sound", () => {
+  const dir = fileURLToPath(new URL("../public/intro-audio/", import.meta.url));
+
+  it("has a voiceover clip for every opening caption, on disk", () => {
+    for (const l of OPENING) {
+      const clip = voiceFor(l.text);
+      expect(clip, l.text).toBeDefined();
+      expect(existsSync(dir + clip!), clip).toBe(true);
+    }
+  });
+
+  it("keys clips by text without highlight markers", () => {
+    expect(voiceFor("Trust falls to *46*: it may fly, but not actuate.")).toBeDefined();
+    expect(voiceFor("A caption nobody recorded.")).toBeUndefined();
+  });
+
+  it("cues the replay rejection and the water mist", () => {
+    expect(
+      cuesFor("An attacker *replays* that command. Rejected: nonce already used."),
+    ).toContainEqual(["reject", 1.9]);
+    expect(
+      cuesFor("Water mist on *Inverter Block 7*, from the trusted drone only."),
+    ).toContainEqual(["spray", 0]);
   });
 });

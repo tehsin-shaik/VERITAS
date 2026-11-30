@@ -12,6 +12,8 @@ import {
   words,
   type IntroLine,
 } from "../lib/intro.js";
+import { IntroSound, cuesFor } from "../lib/introAudio.js";
+import { SoundIcon } from "./icons.js";
 import { Logo } from "./ui.js";
 
 export type IntroPhase = "hook" | "threat" | "title" | "flow" | "run" | "end";
@@ -256,6 +258,23 @@ export function Intro(props: {
   const [cursor, setCursor] = useState<{ x: number; y: number; press: boolean } | null>(null);
   const latest = useRef(props);
   latest.current = props;
+  const sound = useRef<IntroSound | null>(null);
+  sound.current ??= new IntroSound();
+  const [soundOn, setSoundOn] = useState(false);
+  useEffect(() => () => sound.current?.close(), []);
+  const toggleSound = () => {
+    const s = sound.current!;
+    if (s.on) {
+      s.disable();
+      setSoundOn(false);
+      return;
+    }
+    setSoundOn(true);
+    void s.enable().then(() => {
+      // Read the caption on screen, unless a newer one has already started speaking.
+      if (s.on && !s.speaking()) s.say(cur.current.l.text);
+    });
+  };
 
   // Stale events from an earlier run never get narrated.
   useEffect(() => {
@@ -279,6 +298,7 @@ export function Intro(props: {
   useEffect(() => {
     const show = (l: IntroLine, now: number) => {
       cur.current = { l, id: cur.current.id + 1, at: now };
+      sound.current?.say(l.text);
       redraw((x) => x + 1);
     };
     // The run pauses for approval; the commander's click is shown, then sent as the button sends it.
@@ -322,7 +342,9 @@ export function Intro(props: {
       last = now;
       // Slow the run while narration is behind, so captions match the scene.
       latest.current.setSpeed?.(armed.current ? (queue.current.length > 0 ? 0.35 : 2.5) : 1);
-      const held = (now - cur.current.at) / 1000 >= holdOf(cur.current.l);
+      // With sound on, a caption also stays up until its voiceover has finished.
+      const held =
+        (now - cur.current.at) / 1000 >= holdOf(cur.current.l) && !sound.current?.speaking();
       if (armed.current) stepApproval(now, held);
       if (!held) return;
       if (!armed.current) {
@@ -336,12 +358,15 @@ export function Intro(props: {
           });
         }
         show(OPENING[o]!, now);
+        if (o === HOOK + 1) sound.current?.cue("whoosh");
+        if (o === TITLE) sound.current?.cue("impact");
         return;
       }
       const next = queue.current.shift();
       if (next) {
         setPhase("run");
         show(next, now);
+        for (const [c, delay] of cuesFor(next.text)) sound.current?.cue(c, delay);
       } else setPhase(resolved.current ? "end" : "run");
     }, 100);
     return () => clearInterval(id);
@@ -353,6 +378,11 @@ export function Intro(props: {
     latest.current.onPhase(phase, camera);
   }, [phase, camera]);
   useEffect(() => () => latest.current.setSpeed?.(1), []);
+  useEffect(() => {
+    if (phase !== "end") return;
+    sound.current?.cue("whoosh");
+    sound.current?.cue("impact", 0.8);
+  }, [phase]);
 
   const line = cur.current;
   const close = () => props.onClose();
@@ -448,11 +478,22 @@ export function Intro(props: {
           <path d="M4 2 L4 20 L9 15.5 L12.5 22 L15.5 20.6 L12.2 14.2 L19 14 Z" />
         </svg>
       )}
-      {phase !== "end" && (
-        <button className="intro-skip" onClick={close}>
-          Skip intro
+      <div className="intro-ctrl">
+        <button
+          className="intro-skip intro-sound"
+          aria-pressed={soundOn}
+          title={soundOn ? "Mute the intro" : "Play the voiceover, music and sound effects"}
+          onClick={toggleSound}
+        >
+          <SoundIcon on={soundOn} />
+          {soundOn ? "Mute" : "Sound on"}
         </button>
-      )}
+        {phase !== "end" && (
+          <button className="intro-skip" onClick={close}>
+            Skip intro
+          </button>
+        )}
+      </div>
     </div>
   );
 }
