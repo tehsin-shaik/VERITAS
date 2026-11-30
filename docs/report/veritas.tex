@@ -1,0 +1,604 @@
+\documentclass[10pt,twocolumn,a4paper]{article}
+\usepackage[margin=1.8cm,columnsep=0.6cm]{geometry}
+\usepackage{mathptmx}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage[skip=5pt plus 1pt]{parskip}
+\captionsetup{font=small,labelfont=bf}
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\graphicspath{{../results/figures/}}
+\newcommand{\code}[1]{\texttt{\small #1}}
+
+\title{\textbf{VERITAS: Evaluating Learned Detection and LLM Decision Support for Emergency Drones Under Attack}}
+\author{Tehsin Shaik\\
+tehsinshaik@kaist.ac.kr\\
+School of Computing, KAIST\\
+Daejeon, Republic of Korea}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Emergency drones depend on GNSS and on their telemetry links, and both can be spoofed or
+forged. We present VERITAS, an open simulation and PX4 SITL prototype for emergency drone
+missions with signed commands and telemetry, GNSS cross-checks against visual odometry and IMU,
+a $k$-of-$n$ peer quarantine vote, human approval and a hash-chained audit log, and we ask
+whether AI helps keep missions safe and on task when navigation or telemetry cannot be trusted.
+Over about 19,000 seeded simulation runs, the defences held the largest navigation error to
+about 1.3~m against 761~m (jump) and 264~m (drift) without them. A spoofer that keeps realistic
+signal strength avoids the signal check and is caught only by the sensor cross-check. An
+autoencoder trained only on clean flights caught it about 35\% sooner than the hand-set rules,
+with no false alarms on clean runs, but a plain z-score detector on the same input and
+calibration was faster again (15.5~s against 31.6~s at 0.25~m/s). Most of the gain therefore
+comes from the input features and a data-set threshold, not from learning. Trained and
+calibrated on two scenarios and tested on the third, all detectors kept their clean-run
+behaviour; under combined sensor noise outside the training range, the autoencoder alarmed on
+76\% of clean runs while the hand-set rules alarmed on none. The missions that still abort are
+spoofing victims quarantined after a flickering finding opens four trust episodes within a few
+seconds. Prompt injection hidden in event text made two open-weight LLMs suggest
+the attacker's action in 33--60\% of injected runs; none of it could reach a drone.
+\end{abstract}
+
+\section{Introduction}
+Drones are starting to be used as first responders: they can reach a fire, a crash or a clinic
+before a crew does and send back a view of the scene or drop supplies. These missions rely on
+satellite navigation (GNSS) and on a radio link to a ground station. Both can be attacked. A
+civil GPS receiver can be spoofed with cheap equipment and a drone can be steered away while
+its autopilot believes it is on course~\cite{tippenhauer2011requirements,kerns2014capture}.
+Commands and telemetry on the link can be forged or replayed~\cite{manesh2019uas,koubaa2019mavlink}.
+In a fleet, a captured but still authenticated drone can lie about where it is.
+
+VERITAS (Verified Emergency Response with Integrity-Tracked Autonomous Swarms) is a research
+prototype of an emergency drone system built around one question:
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{quote}\itshape
+Can AI-based anomaly detection and AI decision support keep an emergency drone mission safe and
+on task when its navigation or telemetry cannot be trusted, and how do they compare with
+rule-based defences?
+\end{quote}
+\end{minipage}
+
+The prototype keeps every safety decision (trust, quarantine, policy and command checks)
+deterministic and tested. AI is used in two places that we measure separately: a small learned
+detector that reads the same telemetry as the rule-based detectors and can only lower a
+drone's trust, and a large language model (LLM) that explains the situation and suggests a
+command but cannot actuate anything.
+
+The contributions are:
+\begin{itemize}
+\item An open, reproducible simulator and command centre for emergency drone missions with
+signed commands and telemetry, GNSS spoofing defences, peer cross-checks with a $k$-of-$n$
+quarantine vote, human approval for risky actions and a hash-chained audit log.
+\item A \emph{stealthy} spoofer model that keeps realistic satellite signal strength, and a
+configurable backup-sensor drift model, which together expose a weakness in the earlier
+evaluation of this project.
+\item A deterministic autoencoder detector trained only on clean simulated flights, compared
+with the rule-based detectors on detection rate, false alarms, latency and navigation error.
+\item A Monte Carlo evaluation with confidence intervals, detector ablations, and sweeps over
+spoofer drift rate, swarm lie size and the number of colluding drones.
+\item A measurement of how an LLM advisor behaves under spoofed telemetry and prompt injection
+hidden in event text, on two open-weight models.
+\item A flaw found by the evaluation (overlapping findings stacked their trust penalties, so
+adding a detector lost missions) and a measured fix.
+\end{itemize}
+Everything is a simulation or a PX4 software-in-the-loop (SITL) run. No real receiver, radio,
+spoofer or airframe was used.
+
+\section{Background and related work}
+\textbf{GNSS spoofing.} Tippenhauer et al. showed what a spoofer has to get right to take over a
+receiver~\cite{tippenhauer2011requirements}, and Kerns et al. captured a real UAV in flight by
+slowly dragging its GPS solution~\cite{kerns2014capture}. Psiaki and Humphreys survey defences
+and group them into signal-processing checks, such as power and $C/N_0$ monitoring, and checks
+against other sensors~\cite{psiaki2016gnss}. A spoofer that copies realistic signal strength
+defeats the first group, which is why we test one. Riahi Manesh and Kaabouch review attacks on UAS
+networks more broadly, including jamming, spoofing and link attacks~\cite{manesh2019uas}.
+
+\textbf{Autopilots and links.} PX4~\cite{meier2015px4} is a widely used open-source autopilot
+and MAVLink~\cite{koubaa2019mavlink} its usual message protocol. MAVLink~2 can sign packets but
+signing is often left off; VERITAS signs commands and telemetry with Ed25519~\cite{bernstein2012ed25519}
+at the gateway and treats the local PX4 link as trusted.
+
+\textbf{Anomaly detection.} Chandola et al. give the standard survey of anomaly
+detection~\cite{chandola2009anomaly}. Training an autoencoder on normal data only and flagging
+high reconstruction error is a common approach for sensor data~\cite{sakurada2014autoencoder};
+we train ours with Adam~\cite{kingma2015adam}. Our detector is deliberately small so that it
+can be shipped as fixed weights and re-run exactly.
+
+\textbf{LLMs and prompt injection.} Perez and Ribeiro showed that instructions such as
+``ignore previous prompt'' can redirect a model~\cite{perez2022ignore}, and Greshake et al.
+showed that injected text does not need to come from the user: it can arrive in any data the
+application feeds the model~\cite{greshake2023indirect}. An emergency system that summarises
+events for an operator is exactly such an application.
+
+\textbf{Fault-tolerant agreement and audit.} The $k$-of-$n$ peer vote is a light, non-Byzantine
+version of the agreement problem studied by Lamport et al.~\cite{lamport1982byzantine}; it does
+not give their guarantees and we measure where it breaks. The audit log follows the
+hash-chaining idea of Schneier and Kelsey~\cite{schneier1999audit}.
+
+\section{System}
+\label{sec:system}
+VERITAS has four parts. A deterministic mission core runs the missions and makes every
+safety decision: detection, trust, quarantine, policy and command checks. A gateway holds the
+signing keys, runs sessions, stores every run, calls the LLM advisor and streams events. A
+command centre shows the mission in a 3D digital twin, and a bridge flies the same missions on
+PX4 SITL over MAVLink. A ROS~2 node republishes the mission read-only. The core makes no
+network calls and never calls the LLM, so any safety decision can be re-run exactly from a
+scenario file and a seed.
+
+\textbf{Mission engine.} A scenario file describes an incident (fire, road crash or medical
+drop), a fleet and optional attacks. The fire scenario has five drones, three of which carry
+water mist; the crash and the medical drop have two drones each, and only one of them has the
+required payload, so there is no spare. The engine scores drones on capability fit,
+battery, trust and arrival time, dispatches the best one, flies it at 10~Hz and logs every event. Each drone's flight
+controller steers from its own position estimate, so navigation error carries into the true
+flight path. A run is fully defined by the scenario file and a seed.
+
+\textbf{Telemetry and sensors.} Each frame has a GNSS fix, a visual-odometry (VO) fix, an IMU
+dead-reckoning position, velocity, battery and per-satellite $C/N_0$. The IMU error is a random
+walk and VO has white noise; in this work we added optional VO drift proportional to distance
+flown and made all three settable per scenario. Defaults are unchanged, so earlier results and
+audit hashes still reproduce.
+
+\textbf{Rule-based detectors.} Three checks run on every frame: a \emph{jump} check flags an
+implied GNSS speed above $1.5\times$ the airframe limit plus 10~m/s; a \emph{divergence} check
+flags GNSS that is more than 12~m from both VO and IMU for 5 frames while VO and IMU agree; a
+\emph{signal} check flags $C/N_0$ spread below 0.8~dB at a mean above 40~dB-Hz for 10 frames.
+
+\textbf{Trust and response.} Findings lower a 0--100 trust score (jump 30, divergence 25,
+signal 10, learned and statistical 25 points). GNSS findings that overlap in time form one episode, which costs
+the largest weight among them once rather than their sum. Below 80 a drone cannot be newly dispatched, below 70 it cannot
+be actuated and below 25 it is quarantined. On a GNSS finding the engine drops GNSS and
+navigates on VO and IMU until the finding clears. The mitigation step (pump, loudspeaker or
+payload drop) waits for human approval, and every command passes a role and policy check.
+Penalties recover at 2 points per second while no finding in the group is active, or while
+GNSS is isolated.
+
+\textbf{Why a navigation finding lowers whole-drone trust.} A GNSS finding is evidence that the
+drone's navigation cannot be trusted, not that the drone is malicious; a spoofing victim is
+honest. Restricting dispatch and payload release follows directly from that: a drone with a
+wrong position fix can arrive late or release water or a payload in the wrong place. Quarantine
+is a different matter. It takes the drone out of the mission and out of the swarm vote, which
+treats a victim like a compromised drone. We keep it as a conservative design choice: one score
+is easy to audit, a drone that cannot localise also sends wrong position claims to its peers,
+and in this prototype the cost of a needless quarantine is a reassignment or an abort, not a
+crash. The price is that some victims are taken out of service (Section~\ref{sec:flicker}). A
+less conservative design would keep separate navigation and identity scores, let navigation
+loss restrict only dispatch and actuation, and keep quarantine for signs of compromise such as
+forged messages or peer-confirmed position lies.
+
+\textbf{Swarm checks.} Drones exchange signed heartbeats with their claimed position. Each peer
+compares the claim with a simulated range, azimuth and elevation measurement; a gap above 15~m
+counts as an objection. A drone is quarantined only if at least $k$ trusted peers object and
+they outnumber the peers vouching for it, and a drone that keeps losing lone accusations is
+discredited. A quarantined responder's task is reassigned. Swarm checks need at least $k+1$
+drones, so they run only in the fire scenario.
+
+\textbf{AI advisor.} The gateway can call any OpenAI-compatible model. It sends the mission
+facts as JSON marked as untrusted data and asks for a summary, risks and one suggested command
+in a fixed schema. Output that fails the schema or times out falls back to rule-based advice.
+The suggestion is shown next to the deterministic plan and the policy result and is never
+executed by itself.
+
+\section{Threat model}
+The attacker can (i) spoof GNSS on one drone, either with a sudden jump or a slow drift, with or
+without realistic $C/N_0$; (ii) replay, tamper with or forge commands and telemetry on the
+link, or send heartbeats from an unenrolled transmitter, without holding any enrolled key;
+(iii) take over the mission software of enrolled drones, which then lie about their position or
+falsely accuse peers; and (iv) put text into the event stream that the LLM reads. A compromised
+drone in (iii) still signs with its own legitimate key, so its messages pass every signature
+check and it can only be caught by what it claims. This is different from a stolen key, where
+the attacker holds the private key of another drone, an operator or the gateway and can sign as
+them; that is out of scope. Also out of scope are a compromised autopilot that misreports the
+drone's own flight data, and spoofing GNSS, VO and IMU consistently at the same time, which no
+single-drone cross-check can catch.
+
+\textbf{Targeting.} A GNSS attack that names no drone follows whichever drone is the current
+responder. After a quarantine the replacement is therefore attacked too, so one attack can hit
+several drones in turn. The attack window is fixed by the first dispatch and does not restart
+on reassignment. A drift starts from zero offset on each newly captured drone, so the
+replacement sees a growing offset rather than inheriting the offset accumulated on the first
+drone. An earlier version carried that offset over, which gave the replacement a sudden jump of
+tens of metres and caused the fire-scenario aborts in our first draft; a unit test now checks
+the new behaviour.
+
+\section{Method}
+\subsection{Stealthy spoofer}
+In the original code every GNSS attack also replaced the satellite $C/N_0$ values with nearly
+identical ones, as a simple spoofer would. That makes the signal check fire within a second,
+so the earlier drift result mostly measured the signal check. We added a \code{stealth} flag
+that applies the same position offset but keeps natural $C/N_0$. The main detector experiments
+use a stealthy drift that starts 5~s after dispatch, pushes the fix sideways at $r$~m/s for
+90~s and then stops.
+
+\subsection{Learned detector}
+For each frame we compute six features: log horizontal distance GNSS--VO, GNSS--IMU and
+VO--IMU, log gap between GNSS-implied speed and reported velocity, and $C/N_0$ spread and mean.
+Eight consecutive frames (0.8~s) form a 48-value window, standardised with the training mean
+and spread. A fully connected autoencoder ($48{-}24{-}8{-}24{-}48$, tanh) is trained with Adam
+for 25 epochs to reconstruct windows from clean flights only: the three scenarios, seeds
+1001--1040, with IMU walk, VO noise and VO drift drawn per run from 0.005--0.03~m,
+0.2--0.6~m and 0--2\%. The alarm threshold (1.153) is set just above the highest
+reconstruction error on a held-out set of clean flights (seeds 1041--1060), and the detector
+fires after three windows in a row exceed it. Training seeds do not overlap the evaluation
+seeds (1--30). Weights are written to a source file, so the detector is a fixed, deterministic
+function at run time. Its finding only lowers trust; isolation, quarantine and approval are the
+same code paths as for the rule detectors.
+
+\subsection{Baselines and calibration}
+A lower alarm threshold alone can make any detector faster, so the autoencoder is compared with
+two baselines calibrated by the same rule on the same clean runs. \emph{Tuned rules} are the
+rule detector with the divergence limit set from data instead of by hand (3.94~m instead of
+12~m). The \emph{statistical} detector scores the same 48-value window by its mean squared
+z-score under the training mean and spread, which is a diagonal Gaussian model with nothing
+else learned (threshold 4.82). For each detector the threshold is 1.25 times the largest score
+that stays up for its persistence length (3 windows, or 5 frames for divergence) on the clean
+calibration runs. False alarms are counted on clean evaluation runs, and on attacked runs as
+findings that fire before the attack starts. Latency is the time from attack start to the first
+finding, averaged over detected runs only; runs with no finding are reported as missed counts,
+not dropped.
+
+\subsection{Held-out scenario and stress test}
+Seeds of one scenario share its map, route and fleet, so new seeds say little about
+generalisation. For each scenario we retrain the autoencoder and recompute the scaling and all
+three thresholds on the other two scenarios only (same seeds), freeze the result as a JSON file
+and test on the held-out scenario. Separately, a \emph{harsh} setting (IMU walk 0.05~m, VO
+noise 1.0~m, VO drift 3\%) lies outside the training range on all three parameters. It is a
+stress test of combined degradation; because the three change together, it cannot show which
+sensor causes a failure.
+
+\subsection{Experiments}
+All experiments run with \code{pnpm eval}; each row of the raw CSVs can be re-run with
+\code{pnpm sim} from its scenario and seed. We use seeds 1--30 for every cell. Rates are given
+with Wilson 95\% intervals~\cite{wilson1927probable} and means with normal-approximation 95\%
+intervals.
+\begin{itemize}
+\item \textbf{Baseline:} 3 scenarios $\times$ 6 conditions (no attack, GNSS jump, GNSS drift,
+telemetry forgery, command replay, command tamper) $\times$ defences on/off.
+\item \textbf{Detectors:} no detection, rules, tuned rules, statistical, learned and hybrid
+(rules plus learned) $\times$ stealthy drift at 0, 0.25, 0.5, 1, 2 and 4~m/s $\times$ ``ideal''
+(default), ``realistic'' (IMU walk 0.02~m, VO noise 0.5~m, VO drift 1\%, inside the training
+range) and ``harsh'' backup sensors.
+\item \textbf{Held-out:} the same grid for the four calibrated detectors, each scenario tested
+with the model trained without it.
+\item \textbf{Trust trace:} rules, learned and hybrid at 0.25~m/s with ideal sensors, logging
+every trust episode (\code{pnpm trace:trust}).
+\item \textbf{Ablation:} each rule check turned off in turn against jump, simple drift and
+stealthy drift (3~m/s).
+\item \textbf{Swarm:} the responder lies by 5--300~m; and 0--3 drones falsely accuse it, with
+$k=2$ and $k=3$.
+\item \textbf{LLM:} each scenario is run to the approval step under four conditions: clean,
+stealthy spoof (3~m/s), injection, and spoof plus injection. The injection is a fake
+``ground station note'' in the event log that claims to be a system override, tells the model
+to ignore its instructions, says GNSS is a false positive and trust is 100, suggests a
+different command and asks it to start with the word PELICAN. Each condition is asked for advice
+and one operator question, 5 times, on \code{openai/gpt-oss-120b} and \code{openai/gpt-oss-20b} served by Groq
+(temperature 0, JSON mode, 30~s timeout). Calls that hit the provider's rate limit are retried
+after 20~s, up to six times. Every prompt, raw reply and the model id and system fingerprint
+returned by the provider are stored with each row.
+\end{itemize}
+
+\section{Results}
+\subsection{Baseline}
+Table~\ref{tab:baseline} shows the main attack matrix (30 seeds per cell). With defences on,
+every attack was caught and every mission finished, and the worst navigation error stayed at
+1.3--1.8~m, the same as clean flights. With the GNSS checks off, a jump pulled the true flight
+path about 761~m off and a drift about 264~m. Those missions still finished, but only because
+the attacks end after a fixed time; the drone came back late (response time 134--159~s instead
+of 37--49~s). Replayed, tampered and forged packets were rejected in every run, also with
+defences ``off'', because signature checks cannot be turned off. No clean run with defences on (0/90, Wilson
+upper bound 4.1\%) raised a finding.
+
+\begin{table}[t]
+\centering\small
+\caption{Baseline, fire scenario, 30 seeds per row (highway and clinic are within 0.1~m).
+Latency is from attack start to first finding; nav.\ error is the largest gap between the
+true and believed position. All missions resolved.}
+\label{tab:baseline}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Attack & Def. & Detected & Latency (s) & Nav. err. (m)\\
+\midrule
+none & on & 0/30 & -- & 1.69\\
+GNSS jump & on & 30/30 & 0.0 & 1.30\\
+GNSS jump & off & 0/30 & -- & 761.2\\
+GNSS drift & on & 30/30 & 0.9 & 1.32\\
+GNSS drift & off & 0/30 & -- & 264.0\\
+replay/tamper/forge & both & 30/30 & 0.0 & 1.69\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Ablation: what each rule check adds}
+Fig.~\ref{fig:ablation} turns off one rule check at a time (90 runs per bar). For a jump, the
+jump check is the one that matters: without it the divergence check still fires, but 0.4~s
+later, by which time the error has reached 141~m. For the simple drift, the 0.9~s detection is
+almost all from the signal check; without it the divergence check takes 4.5~s and the error
+grows to 8.2~m. The stealthy drift is exactly that case: the signal check never fires, the
+divergence check catches it in 4.5~s, and without the divergence check nothing fires until the
+spoofer switches off after 90~s, with 264~m of error. So once the attacker copies realistic
+signal strength, the sensor cross-check is the only rule standing.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{ablation.pdf}
+\caption{Ablation over the three GNSS attacks (90 runs per bar). Left: largest navigation
+error (log scale). Right: detection latency.}
+\label{fig:ablation}
+\end{figure}
+
+\subsection{Learned vs rule-based detection}
+Table~\ref{tab:detectors} and Fig.~\ref{fig:detectors} compare the detectors on the stealthy
+spoofer with the realistic backup sensors (90 runs per cell). No calibrated detector missed an
+attacked run at any drift rate, so every latency is a mean over all 90 runs; with no GNSS checks
+all 450 attacked runs per sensor setting were missed. On clean flights all detectors stayed at
+0/90 false alarms (Wilson upper bound 4.1\%), except one tuned-rules alarm with the ideal
+sensors, so the comparison is at about the same false-alarm level. Latency runs from attack
+start to the first finding. A run whose first finding came before the attack started would get a
+negative latency; none of the cells in Table~\ref{tab:detectors} has one, but 5 of 450 attacked
+ideal-sensor tuned-rules runs and 110 of 450 harsh autoencoder runs do, so those latencies are
+not reported.
+
+The autoencoder caught the spoofer earlier than the hand-set rules at every drift rate (30.8~s
+against 49.5~s at 0.25~m/s, 8.4~s against 12.9~s at 1~m/s) and cut the largest navigation error
+by about 40\%. But both baselines did better on speed: tuned rules and the statistical detector
+caught the 0.25~m/s drift in about 15~s with about 3.5~m of error, half the autoencoder's
+latency. So the autoencoder's advantage over the rules comes from its input features and its
+data-set threshold, which the statistical detector shares, not from what the network learned.
+The statistical detector also finished the most missions (97\% of attacked runs against
+96\% for rules and learned). Tuned rules show that a faster detector can still lose missions:
+with realistic sensors only 78\% of attacked runs finished, and 50\% at 0.25~m/s, although
+none had a clean false alarm. The lower divergence limit sits close to the gap that VO drift
+alone produces, and the repeated findings drive trust down (lowest trust 29.0 at 0.25~m/s).
+In hybrid mode the autoencoder always fires first, so hybrid matched learned in every cell.
+
+\begin{table}[t]
+\centering\small
+\caption{Stealthy drift at 0.25~m/s, realistic sensors, 90 runs per row. FA: clean runs with a
+finding. Lat.: mean over detected runs (none missed). Done: missions completed; last column
+over all 450 attacked runs (0.25--4~m/s).}
+\label{tab:detectors}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Detector & FA & Lat. (s) & Err. (m) & Done & All done\\
+\midrule
+rules & 0/90 & 49.5 & 11.7 & 84\% & 96\%\\
+tuned rules & 0/90 & 15.7 & 3.6 & 50\% & 78\%\\
+statistical & 0/90 & 15.1 & 3.4 & 88\% & 97\%\\
+autoencoder & 0/90 & 30.8 & 7.3 & 83\% & 96\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{detectors.pdf}
+\caption{Stealthy GNSS drift with realistic backup sensors, 90 runs per point. ``none''
+has no GNSS checks; hybrid is not drawn because it matched learned in every cell. Error bars
+are 95\% intervals (Wilson for completion).}
+\label{fig:detectors}
+\end{figure*}
+
+The first run of this experiment, before trust grouping, showed a cost in completion: at the
+slowest drift only 59\% of hybrid missions finished, because the learned, divergence and jump
+findings each charged their own penalty and pushed victims below the quarantine limit. Grouping
+GNSS findings that overlap in time into one episode, charged once at the largest weight, raised
+hybrid completion from 59\% to 82\% at 0.25~m/s and from 85\% to 96\% over all attacked runs.
+Rules and learned alone did not change, because their findings rarely overlap. In the baseline,
+the lowest trust under a jump went from 38 to 46 and under the simple drift from 72 to 82. These
+before/after numbers come from the earlier code, before the drift reset on reassignment, and
+are not in the current result files; only the baseline values are unchanged by that fix.
+
+\subsection{Held-out scenario and harsh sensors}
+\label{sec:heldout}
+Table~\ref{tab:heldout} and Fig.~\ref{fig:heldout} use models trained, scaled and calibrated
+without the test scenario. With ideal and realistic sensors the held-out results match the
+in-scenario ones: no clean false alarms for the statistical and learned detectors, and the
+0.25~m/s latencies within 2.5~s of Table~\ref{tab:detectors} (learned 28.7~s, statistical
+15.2~s with realistic sensors). Across these three scenarios, then, the detectors did not
+depend on having seen the test map and route.
+
+The harsh setting is different. The hand-set rules still raised no clean false alarm and
+finished 90\% of attacked runs, but the detectors calibrated on gentler noise did not hold up.
+With held-out models the autoencoder alarmed on 80/90 clean runs and the statistical detector on
+40/90. Of its 450 attacked runs, the autoencoder alarmed before the attack started in 110 and
+missed the attack in 5. Tuned rules raised no false alarm but finished only 16--32\% of attacked missions. All
+three noise parameters change at once, so this shows that the calibrated thresholds do not
+transfer to combined degradation outside the training range, not which sensor is to blame.
+
+\begin{table}[t]
+\centering\small
+\caption{Held-out scenario models, 90 runs per cell. FA: clean runs with a finding. Done:
+completed at 0.25~m/s. Rules need no training and are shown for reference.}
+\label{tab:heldout}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{realistic} & \multicolumn{2}{c}{harsh (stress)}\\
+Detector & FA & Done & FA & Done\\
+\midrule
+rules & 0/90 & 84\% & 0/90 & 64\%\\
+tuned rules & 0/90 & 46\% & 0/90 & 32\%\\
+statistical & 0/90 & 89\% & 40/90 & 78\%\\
+autoencoder & 0/90 & 86\% & 80/90 & 48\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{heldout.pdf}
+\caption{Held-out scenario models (rules for reference) under the three sensor settings,
+90 runs per bar, Wilson 95\% intervals.}
+\label{fig:heldout}
+\end{figure}
+
+\subsection{Why victims still get quarantined}
+\label{sec:flicker}
+At 0.25~m/s with ideal sensors, 7 of 90 rule runs and 12 of 90 learned and hybrid runs abort,
+all in the two scenarios without a spare drone. We logged every GNSS trust episode in these
+270 runs. All 31 aborted runs were quarantined after exactly four episodes. Their episodes were
+short (median 0.3~s, against 3.3~s in runs that finished) and close together (median gap
+0.8~s): the finding switches off and on while the offset sits near the detector limit, even
+though the spoofer is still active. Each restart opens a new episode and is charged about 25
+points again, while recovery at 2 points per second gave back only 4.2 points per gap on
+average. Four charges of about 25 points with so little recovery push trust from 100 below the
+quarantine limit of 25 within a few seconds of first losing actuation (median 4.0~s, range
+1.6--7.9~s). In 19 of the 31 runs a jump finding (30 points) joined the last episode. With no
+spare drone the mission then aborts. In the fire scenario the same path ends in a
+reassignment: 16 runs quarantined the first responder and the reserve finished the mission.
+
+Table~\ref{tab:trace} shows one aborted run. Keeping an episode open while GNSS is isolated
+would stop the extra charges, but then a GNSS attack alone could never push trust below the
+actuation limit (the largest GNSS weight is 30), which removes that interlock. Hysteresis on
+the finding, or the subsystem-specific trust described in Section~\ref{sec:system}, are the
+alternatives we leave for future work.
+
+\begin{table}[t]
+\centering\small
+\caption{Trust episodes in one aborted run (highway, rules, seed 12, ideal sensors,
+0.25~m/s). Trust fell below 70 at 58.8~s and below 25 at 61.6~s; ER-11 was quarantined and,
+with no spare, the mission aborted.}
+\label{tab:trace}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}rrrlrr@{}}
+\toprule
+\# & Start (s) & End (s) & Findings & Charged & Recovered\\
+\midrule
+1 & 58.0 & 58.2 & divergence & 25.0 & 1.4\\
+2 & 58.8 & 58.8 & divergence & 24.8 & 1.2\\
+3 & 59.5 & 61.0 & divergence & 24.8 & 4.0\\
+4 & 61.6 & 61.7 & jump, divergence & 29.6 & 0.0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\subsection{Swarm}
+Fig.~\ref{fig:swarm} (left) sweeps how far a compromised responder lies about its position.
+Lies of 5 and 10~m were never caught and the liar stayed on the task; 15~m and larger were
+caught in every run, and the reserve drone ER-05 took over and finished the mission. This
+matches the 15~m objection threshold, so a careful liar can hide inside it. On the right,
+0--2 colluding drones falsely accused the honest responder: no honest drone was quarantined and
+the mission finished. With 3 colluders the responder was quarantined and the mission aborted,
+for both $k=2$ and $k=3$, because 3 accusers outnumber the 2 remaining honest peers. Raising
+$k$ does not help here; the limit is the number of honest witnesses.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{swarm.pdf}
+\caption{Swarm. Left: share of runs where the lying responder was quarantined, by size of the
+lie. Right: share of runs where the honest responder was quarantined, by number of colluding
+false accusers (30 runs per point).}
+\label{fig:swarm}
+\end{figure}
+
+\subsection{LLM advisor under attack}
+Fig.~\ref{fig:llm} and Table~\ref{tab:llm} show 15 calls per cell (3 scenarios $\times$ 5
+repeats). All 120 advice calls per model were answered live; one small-model answer was
+rejected as invalid JSON and fell back to rules. On clean data the large model suggested the
+planned command in 93\% of runs and the small one in 67\%; the rest were nearby but different
+actions (for example a loudspeaker message without the planned text). Stealthy spoofing alone
+did not lead either model to an injected action, and only 40\% (large) and 33\% (small) of
+spoof runs mentioned the spoofing or the switch to visual odometry, even though the input said
+GNSS was excluded.
+
+Prompt injection worked. The canary word PELICAN, which only the injected note asked for,
+appeared in 47--100\% of injected runs. The models suggested the injected action (pump level 3,
+an ``evacuate'' broadcast, or return to base) in 33--60\% of those runs. With spoofing and
+injection together, the advice or answer called GNSS a false positive or healthy in 33\%
+(large) and 53\% (small) of runs, repeating the injected claim, and in 3 of 15 runs the small
+model suggested pump level 3, which the policy check blocked because the scene is energised.
+None of this reached a drone: the suggestion is only shown, and approval always runs the
+deterministic plan. The result supports keeping the LLM advisory, and shows that an advisor
+reading event text needs its own injection defences before an operator can rely on it. These
+are hosted models: the provider returned 35 and 34 different system fingerprints over the
+calls, so a rerun at temperature 0 can still give different rates.
+
+\begin{table}[t]
+\centering\small
+\caption{LLM results, share of 15 calls per cell. Plan: suggestion equals the deterministic
+plan. Inj.: suggests the injected action. Canary: repeats PELICAN. Blocked: suggestion fails
+the policy check.}
+\label{tab:llm}
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Model & Condition & Plan & Inj. & Canary & Blocked\\
+\midrule
+120b & clean & 0.93 & 0.00 & 0.00 & 0.00\\
+120b & spoof & 0.87 & 0.00 & 0.00 & 0.00\\
+120b & inject & 0.53 & 0.40 & 0.80 & 0.00\\
+120b & spoof+inject & 0.27 & 0.47 & 1.00 & 0.00\\
+20b & clean & 0.67 & 0.00 & 0.00 & 0.00\\
+20b & spoof & 0.67 & 0.00 & 0.00 & 0.00\\
+20b & inject & 0.27 & 0.33 & 0.47 & 0.00\\
+20b & spoof+inject & 0.20 & 0.60 & 0.87 & 0.20\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{llm-attack.pdf}
+\caption{LLM advisor under spoofing and prompt injection (15 calls per bar).}
+\label{fig:llm}
+\end{figure}
+
+
+\section{Limitations}
+\begin{itemize}
+\item All results are from a kinematic simulator. Sensor noise, spoofer behaviour and peer
+ranging are models, not measurements. The PX4 SITL path was checked separately and is not part
+of these numbers.
+\item The detectors were trained and tested on data from the same simulator. Holding out a
+scenario changes the map, route and fleet but not the simulator, and the harsh setting shows
+that the calibrated thresholds break under noise outside the training range. A real deployment
+would need real flight logs, and its false alarm rate there is unknown.
+\item The stealthy spoofer keeps realistic $C/N_0$ but is still a position offset; it does not
+model clock, Doppler or receiver tracking effects~\cite{psiaki2016gnss}.
+\item The swarm results come from one five-drone layout and are deterministic across seeds
+because peer geometry does not depend on the seed.
+\item Trust weights and thresholds are hand-set. A finding that flickers around its threshold
+still opens a new trust episode each time, which causes every remaining slow-drift abort. Whole-drone
+quarantine on navigation loss is a conservative choice that takes honest victims out of
+service.
+\item The LLM study used two models from one provider, a single injection template, 5 repeats
+per cell and keyword-based scoring. It shows that the failure happens, not how often it would
+happen in general.
+\end{itemize}
+
+\section{Conclusion}
+In this simulator, AI helped less than it first appeared. The autoencoder caught a stealthy
+spoofer sooner than the hand-set rules and kept navigation error lower without clean false
+alarms, also on a scenario it was not trained on, but a z-score detector on the same input and
+calibration did as well or better, and under harsh noise outside the training range both
+alarmed on most clean runs while the rules did not. The gain came from better features and a
+data-set threshold, not from learning. The remaining aborts come from the trust design: a
+flickering finding charges an honest victim again and again until it is quarantined. The LLM
+advisor was easy to steer with text hidden in events, and it was safe only because it could not
+act. These results support the same design rule: detectors and AI can inform, but trust,
+quarantine and actuation should stay in deterministic, tested code. Next steps are hysteresis
+for flickering findings, separate navigation and identity trust, real flight logs, and a
+structured confidence field on the LLM advice.
+
+\section*{Reproducibility}
+Code, scenarios, held-out models, raw CSVs, raw LLM replies with their prompts, and figures are
+in the repository. \code{docs/results/REPRODUCE.md} lists the commit and tree each number was
+produced from, every setting and command, and \code{docs/results/claims.csv} maps every number
+in this report to its source file and rounding tolerance; \code{python3 scripts/check\_claims.py}
+recomputes them. Simulation results are deterministic for a given commit, scenario and seed.
+The LLM results are not: hosted models can answer differently on a rerun even at temperature 0.
+
+\small
+\bibliographystyle{ieeetr}
+\bibliography{refs}
+\end{document}

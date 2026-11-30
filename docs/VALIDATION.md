@@ -44,29 +44,31 @@ Defenses "off" disables detectors, trust scoring and GNSS isolation; signatures 
 | Scenario                 | Attack            | Defenses | Outcome  | Response time (s) | Detection latency (s) | Min trust | Max nav error (m) | Rejected cmd / telemetry |
 | ------------------------ | ----------------- | -------- | -------- | ----------------- | --------------------- | --------- | ----------------- | ------------------------ |
 | solar-farm-inverter-fire | none              | on       | RESOLVED | 49.8              | -                     | 100       | 1.8               | 0 / 0                    |
-| solar-farm-inverter-fire | gnss-jump         | on       | RESOLVED | 48.9              | 0.0                   | 38.2      | 1.8               | 0 / 0                    |
+| solar-farm-inverter-fire | gnss-jump         | on       | RESOLVED | 48.9              | 0.0                   | 45.8      | 1.8               | 0 / 0                    |
 | solar-farm-inverter-fire | gnss-jump         | off      | RESOLVED | 159.7             | not detected          | 100       | 761.5             | 0 / 0                    |
-| solar-farm-inverter-fire | gnss-drift        | on       | RESOLVED | 48.9              | 0.9                   | 72.6      | 1.8               | 0 / 0                    |
+| solar-farm-inverter-fire | gnss-drift        | on       | RESOLVED | 48.9              | 0.9                   | 82.4      | 1.8               | 0 / 0                    |
 | solar-farm-inverter-fire | gnss-drift        | off      | RESOLVED | 144.8             | not detected          | 100       | 263.6             | 0 / 0                    |
 | solar-farm-inverter-fire | command-replay    | on       | RESOLVED | 49.8              | 0.0                   | 100       | 1.8               | 1 / 0                    |
 | solar-farm-inverter-fire | command-tamper    | on       | RESOLVED | 49.8              | 0.0                   | 100       | 1.8               | 1 / 0                    |
 | solar-farm-inverter-fire | telemetry-forgery | on       | RESOLVED | 49.8              | 0.0                   | 100       | 1.8               | 0 / 10                   |
 | highway-collision        | none              | on       | RESOLVED | 47.7              | -                     | 100       | 1.9               | 0 / 0                    |
-| highway-collision        | gnss-jump         | on       | RESOLVED | 47.6              | 0.0                   | 38.2      | 1.5               | 0 / 0                    |
+| highway-collision        | gnss-jump         | on       | RESOLVED | 47.6              | 0.0                   | 45.8      | 1.5               | 0 / 0                    |
 | highway-collision        | gnss-jump         | off      | RESOLVED | 144.6             | not detected          | 100       | 760.8             | 0 / 0                    |
-| highway-collision        | gnss-drift        | on       | RESOLVED | 47.6              | 0.9                   | 71.6      | 1.1               | 0 / 0                    |
+| highway-collision        | gnss-drift        | on       | RESOLVED | 47.6              | 0.9                   | 81.4      | 1.1               | 0 / 0                    |
 | highway-collision        | gnss-drift        | off      | RESOLVED | 138.5             | not detected          | 100       | 264.2             | 0 / 0                    |
 | highway-collision        | command-replay    | on       | RESOLVED | 47.7              | 0.0                   | 100       | 1.9               | 1 / 0                    |
 | highway-collision        | command-tamper    | on       | RESOLVED | 47.7              | 0.0                   | 100       | 1.9               | 1 / 0                    |
 | highway-collision        | telemetry-forgery | on       | RESOLVED | 47.7              | 0.0                   | 100       | 1.9               | 0 / 10                   |
 | clinic-medical-drop      | none              | on       | RESOLVED | 37.4              | -                     | 100       | 1.9               | 0 / 0                    |
-| clinic-medical-drop      | gnss-jump         | on       | RESOLVED | 37.3              | 0.0                   | 38.2      | 0.9               | 0 / 0                    |
+| clinic-medical-drop      | gnss-jump         | on       | RESOLVED | 37.3              | 0.0                   | 45.8      | 0.9               | 0 / 0                    |
 | clinic-medical-drop      | gnss-jump         | off      | RESOLVED | 144               | not detected          | 100       | 760.7             | 0 / 0                    |
-| clinic-medical-drop      | gnss-drift        | on       | RESOLVED | 37.3              | 0.9                   | 72.4      | 0.9               | 0 / 0                    |
+| clinic-medical-drop      | gnss-drift        | on       | RESOLVED | 37.3              | 0.9                   | 82.2      | 0.9               | 0 / 0                    |
 | clinic-medical-drop      | gnss-drift        | off      | RESOLVED | 133.7             | not detected          | 100       | 264               | 0 / 0                    |
 | clinic-medical-drop      | command-replay    | on       | RESOLVED | 37.4              | 0.0                   | 100       | 1.9               | 1 / 0                    |
 | clinic-medical-drop      | command-tamper    | on       | RESOLVED | 37.4              | 0.0                   | 100       | 1.9               | 1 / 0                    |
 | clinic-medical-drop      | telemetry-forgery | on       | RESOLVED | 37.4              | 0.0                   | 100       | 1.9               | 0 / 10                   |
+
+Min trust uses grouped episodes: GNSS findings that overlap in time cost the largest weight among them once, not their sum (before this change a jump run bottomed out at 38.2 and a drift run at about 72).
 
 Defended runs are slightly faster than the no-attack run in some scenarios because the fallback visual odometry is modelled with less noise than GNSS. That is a property of the noise model, not a finding.
 
@@ -124,4 +126,4 @@ The demo recordings come from the real mission engine, rule-based advice and the
 - Drone camera and thermal views are synthetic: rendered from the twin's 3D scene (or a 2D sketch without it) with heat and smoke from simulated sensor values. Checked by eye in Chromium (software WebGL, Fast mode) on the fire scenario en route, on scene, mitigating and in thermal; HUD values and heat/smoke mapping are unit-tested. No perception model runs on these images
 - The live AI model was evaluated once per setting on GPT-OSS 120B on Groq only (see the table above); these are not success rates, and no other model or provider was tested
 - The advice and Ask panel were checked by hand in Chromium with rule-based output and with live GPT-OSS 120B output; the incident report view with rule-based output only
-- Real Vercel and Render deployments: `vercel.json` and `render.yaml` have not been run on either service; HTTPS/WSS through their proxies and Render's free-plan sleep are untested
+- Real Render deployment: `render.yaml` has not been run on Render, so HTTPS/WSS through its proxy and the free-plan sleep are untested. The static recorded demo is deployed on Vercel (https://verity-secure.vercel.app/), but the Live mode against a hosted gateway is untested

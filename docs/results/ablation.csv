@@ -1,0 +1,13 @@
+attack,variant,n,resolved,resolvedLo,resolvedHi,resolvedCount,detected,detectedLo,detectedHi,detectedCount,latencyS,latencySCi,maxNavErrorM,maxNavErrorMCi,minTrust,minTrustCi
+jump,all,90,1,0.959,1,90,1,0.959,1,90,0,0,1.322,0.081,45.8,0
+jump,no-jump,90,1,0.959,1,90,1,0.959,1,90,0.4,0,141.012,0.103,75,0
+jump,no-divergence,90,1,0.959,1,90,1,0.959,1,90,0,0,1.322,0.081,61.8,0
+jump,no-signal,90,1,0.959,1,90,1,0.959,1,90,0,0,1.322,0.081,45.8,0
+drift,all,90,1,0.959,1,90,1,0.959,1,90,0.9,0,1.317,0.085,82.22,0.123
+drift,no-jump,90,1,0.959,1,90,1,0.959,1,90,0.9,0,1.317,0.085,82.22,0.123
+drift,no-divergence,90,1,0.959,1,90,1,0.959,1,90,0.9,0,1.317,0.085,90,0
+drift,no-signal,90,1,0.959,1,90,1,0.959,1,90,4.51,0.061,8.193,0.097,75,0
+stealth-drift,all,90,1,0.959,1,90,1,0.959,1,90,4.51,0.061,8.193,0.097,75,0
+stealth-drift,no-jump,90,1,0.959,1,90,1,0.959,1,90,4.51,0.061,8.193,0.097,75,0
+stealth-drift,no-divergence,90,1,0.959,1,90,1,0.959,1,90,90,0,264.042,0.109,70,0
+stealth-drift,no-signal,90,1,0.959,1,90,1,0.959,1,90,4.51,0.061,8.193,0.097,75,0

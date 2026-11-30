@@ -36,3 +36,12 @@ Thumbs.db
 *.sqlite
 *.sqlite-*
 apps/gateway/data/
+
+# LaTeX build files (the report PDF is committed)
+docs/report/*.aux
+docs/report/*.bbl
+docs/report/*.blg
+docs/report/*.fdb_latexmk
+docs/report/*.fls
+docs/report/*.log
+docs/report/*.out

@@ -17,9 +17,12 @@
 
 - A valid signature proves who sent a message and that it was not changed. It does not prove the content is physically true; that is what the plausibility and cross-sensor checks are for.
 - An attacker who spoofs GNSS, visual odometry and IMU consistently at the same time is not caught by the single-drone checks.
-- `quorumK` or more colluding drones can quarantine an honest drone, and a liar can stay below the radar if its lie is within the tolerance (15 m by default). Peer ranging and direction finding are simulated, not measured on radios.
+- Colluding drones can quarantine an honest drone once there are at least `quorumK` of them and they outnumber the peers vouching for it. In the five-drone fire scenario that took 3 colluders for both k = 2 and k = 3 (`pnpm eval`, [docs/results](results)). A liar can stay below the radar if its lie is within the tolerance (15 m by default): 10 m lies were never caught, 15 m and larger always were. Peer ranging and direction finding are simulated, not measured on radios.
 - A false accuser that targets only one drone is never discredited. It cannot quarantine anyone on its own, but it keeps its vote.
 - Discrediting lasts for the rest of the run.
+- A GNSS attack without a `droneId` follows the current responder, so after a quarantine the replacement is attacked too. The attack window is fixed by the first dispatch; a drift restarts from zero on each newly captured drone.
+- A GNSS finding shows that the drone's navigation can't be trusted, not that the drone is malicious. Blocking dispatch and payload release follows from that; quarantining the whole drone is a conservative choice that can take an honest spoofing victim out of service (in slow-drift runs, a flickering finding opens four trust episodes within a few seconds and crosses the quarantine limit).
+- A compromised drone that signs with its own enrolled key passes every signature check; only the peer cross-checks can catch it. A stolen key is a different case: whoever holds another drone's, an operator's or the gateway's private key can sign as them, and that is out of scope.
 - Simulated keys are derived from the scenario seed so runs are reproducible. Real deployments need keys generated and stored on the device.
 - The AI advisor can still be wrong while passing its schema. It cannot actuate anything, but an operator could be misled; that is why the plan, interlocks and policy result are shown next to the advice.
 - The MAVLink link to PX4 SITL is unsigned and on localhost. The bridge trusts PX4's reported position as the drone's true position; a compromised autopilot is out of scope. Only core decisions become PX4 commands, and the ROS 2 node is read-only.

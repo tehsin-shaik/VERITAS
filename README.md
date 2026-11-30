@@ -1,20 +1,52 @@
-# Emergency Drone Response
+# VERITAS: Cyber-Resilient Emergency Drone Response
 
-> What happens when an emergency-response drone is ready to help, but the data guiding it can no longer be trusted?
+> Can AI-based anomaly detection and AI decision support keep an emergency drone mission safe and on task when its navigation or telemetry can't be trusted, and how do they compare with rule-based defenses?
 
-A simulation-first, cyber-resilient emergency-response platform for drones. Every drone and operator has its own cryptographic identity, every command is signed and checked on the drone, and telemetry is tested against physics and the drone's other sensors. When GNSS is spoofed the responder drops it and flies on visual odometry and IMU; when a drone cannot be trusted it is quarantined and its task reassigned. Safety-critical actions need human approval, an optional AI advisor only explains and recommends, and every decision goes into a hash-chained audit log.
+VERITAS (Verified Emergency Response with Integrity-Tracked Autonomous Swarms) is a research prototype of an emergency drone system. A mission engine picks a drone for a fire, a road crash or a medical drop and flies it in simulation or on PX4 SITL. Every drone and operator has its own Ed25519 identity, every command and telemetry frame is signed, and GNSS is cross-checked against visual odometry (VO), IMU and satellite signal strength. When GNSS is spoofed the drone drops it and flies on VO and IMU; when a drone can't be trusted it is quarantined and its task reassigned. Risky actions need human approval and every decision goes into a hash-chained audit log. A React and Three.js command centre shows it all in a 3D digital twin.
 
-**Status:** simulation and PX4 software-in-the-loop (SITL) only. One drone can be flown by a simulated PX4 autopilot over MAVLink, and a ROS 2 package mirrors the mission onto ROS topics. No real hardware has been flown. The optional AI advisor has been evaluated live on one hosted model (GPT-OSS 120B on Groq) and stays advisory only. See [docs/VALIDATION.md](docs/VALIDATION.md) for exactly what is tested and how.
+Two AI parts are measured against the rule-based defenses:
+
+- **Learned anomaly detector**: a small autoencoder trained only on clean simulated flights. It reads the same telemetry as the rules, ships as fixed weights, and can only lower a drone's trust.
+- **LLM advisor**: an optional OpenAI-compatible model that explains the situation, answers operator questions and suggests one command. It is tested under spoofed telemetry and prompt injection. It can't actuate anything.
+
+**Demo:** [verity-secure.vercel.app](https://verity-secure.vercel.app/) (recorded runs, no backend). **Report:** [docs/report/veritas.pdf](docs/report/veritas.pdf). **Results:** [docs/results](docs/results).
+
+**Status:** simulation and PX4 software-in-the-loop (SITL) only. No real receiver, radio, spoofer or airframe has been used. See [docs/VALIDATION.md](docs/VALIDATION.md) for what is tested and how.
+
+## Key results
+
+All from `pnpm eval` (30 seeds per cell, 3 scenarios) and `pnpm ai:attack-eval`, in simulation.
+
+| Question                                                        | Result                                                                                                                                                                             |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Do the defenses work?                                           | Largest navigation error about 1.3 m with defenses on, against 761 m (GNSS jump) and 264 m (GNSS drift) with them off. Replayed, tampered and forged packets were always rejected. |
+| False alarms?                                                   | 0 findings in 90 clean runs per detector with ideal or realistic sensors (Wilson upper bound 4.1%), except 1/90 for tuned rules.                                                   |
+| What if the spoofer keeps realistic signal strength?            | The signal check never fires; only the GNSS vs VO/IMU cross-check catches it (4.5 s at 3 m/s drift). Without that check: 264 m of error.                                           |
+| Learned detector vs rules (stealthy spoofer, realistic sensors) | The autoencoder catches it sooner than the hand-set rules (30.8 s vs 49.5 s at 0.25 m/s) with about 40% less navigation error.                                                     |
+| Is that learning, or just a lower threshold?                    | Mostly the threshold and features: a z-score detector on the same input and calibration catches it in 15.1 s with 3.4 m error and finishes 97% of attacked missions.               |
+| Held-out scenario                                               | Trained, scaled and calibrated on two scenarios, tested on the third: no clean false alarms, latency within 2.5 s of the in-scenario result.                                       |
+| Harsh sensors (stress test outside the training range)          | The rules stay at 0/90 clean false alarms; the held-out autoencoder alarms on 80/90 and the z-score detector on 40/90.                                                             |
+| Why do some missions still abort?                               | A flickering finding opens four trust episodes within a few seconds and quarantines an honest victim; with no spare drone the mission aborts.                                      |
+| Swarm                                                           | Position lies of 15 m and up are always caught, 10 m and below never. It takes 3 colluding drones to quarantine an honest one (k = 2 or 3).                                        |
+| LLM advisor under prompt injection                              | It suggested the attacker's command in 33-60% of injected runs (gpt-oss-120b and gpt-oss-20b), but policy checks and human approval kept it advisory.                              |
+
+![Learned vs rule-based detectors](docs/results/figures/detectors.svg)
+
+A GNSS attack that names no drone follows the current responder, so after a quarantine the replacement is attacked too; its drift restarts from zero and the attack window does not restart. A GNSS finding means the navigation can't be trusted, not that the drone is malicious; quarantining the whole drone for it is a deliberate, conservative choice (see the report).
+
+Every number in the report and this table is listed in [docs/results/claims.csv](docs/results/claims.csv) with its source file and tolerance, and [docs/results/REPRODUCE.md](docs/results/REPRODUCE.md) gives the commit, settings and commands.
+
+What VERITAS does **not** do: there is no camera or vision model (the camera and thermal views are rendered from the twin), no learned forecasting (ETA and battery are physics formulas), and drone selection and routing are deterministic scoring, not AI.
 
 | Phase                         | State                                                                                                         |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | 0. Tooling                    | Done: pnpm workspaces, strict TypeScript, ESLint, Prettier, Vitest, pre-commit hook, CI                       |
 | 1. Deterministic core         | Done: scenarios, state machine, GNSS-spoof detection, trust, signed commands, audit log                       |
 | 2. Gateway and command centre | Done: REST + WebSocket gateway, server-side signing, web UI with 3D digital twin                              |
-| 3. AI decision support        | Done: advisory AI gateway with deadline and rule-based fallback, live GPT-OSS 120B eval, reports, SQLite      |
+| 3. AI decision support        | Done: advisory AI gateway with deadline and rule-based fallback, reports, SQLite                              |
 | 4. Swarm trust                | Done (simulation): signed peer heartbeats, range and direction checks, k-of-n quarantine, three swarm attacks |
 | 5. PX4 SITL and ROS 2         | Done (SITL): MAVLink bridge to PX4 SIH, recorded and replayable SITL runs, ROS 2 Humble topic bridge          |
-| 6. Evaluation                 | Planned                                                                                                       |
+| 6. Evaluation                 | Done (simulation): Monte Carlo eval, learned detector, ablations, swarm sweeps, LLM attack test, report       |
 
 ## Requirements
 
@@ -35,21 +67,27 @@ Open http://localhost:5173. The UI signs in as the Incident Commander by default
 
 ## Commands
 
-| Command                                                                | What it does                                                                                      |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `pnpm install`                                                         | Install all workspace packages                                                                    |
-| `pnpm check`                                                           | Lint, format check, typecheck and tests; must pass before every commit                            |
-| `pnpm test`                                                            | Tests only (all packages)                                                                         |
-| `pnpm lint` / `pnpm format`                                            | ESLint / rewrite files with Prettier                                                              |
-| `pnpm typecheck`                                                       | TypeScript in every package                                                                       |
-| `pnpm dev`                                                             | Gateway (watch mode) and UI dev server together                                                   |
-| `pnpm --filter @edr/gateway start`                                     | Gateway only                                                                                      |
-| `pnpm --filter @edr/web build`                                         | Production build of the UI into `apps/web/dist`                                                   |
-| `pnpm demo` / `pnpm build:demo`                                        | Record every preset and open (or build) the UI as a recorded demo                                 |
-| `pnpm check:bundle`                                                    | Build the demo UI, recordings included, and fail if private-key material or signing code is in it |
-| `pnpm sim <scenario.yaml> [--attack <attack.yaml>]... [--no-defenses]` | Run a scenario headless and write results to `experiments/results/`                               |
-| `pnpm sitl run <scenario.yaml> [--drone ER-02] [--out DIR]`            | Fly the mission with one drone on a running PX4 SITL vehicle and record it                        |
-| `pnpm sitl replay <scenario.yaml> <sitl-run.json>`                     | Re-run a recorded SITL run without PX4                                                            |
+| Command                                                                                      | What it does                                                                                      |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `pnpm install`                                                                               | Install all workspace packages                                                                    |
+| `pnpm check`                                                                                 | Lint, format check, typecheck and tests; must pass before every commit                            |
+| `pnpm test`                                                                                  | Tests only (all packages)                                                                         |
+| `pnpm lint` / `pnpm format`                                                                  | ESLint / rewrite files with Prettier                                                              |
+| `pnpm typecheck`                                                                             | TypeScript in every package                                                                       |
+| `pnpm dev`                                                                                   | Gateway (watch mode) and UI dev server together                                                   |
+| `pnpm --filter @edr/gateway start`                                                           | Gateway only                                                                                      |
+| `pnpm --filter @edr/web build`                                                               | Production build of the UI into `apps/web/dist`                                                   |
+| `pnpm demo` / `pnpm build:demo`                                                              | Record every preset and open (or build) the UI as a recorded demo                                 |
+| `pnpm check:bundle`                                                                          | Build the demo UI, recordings included, and fail if private-key material or signing code is in it |
+| `pnpm sim <scenario.yaml> [--attack <attack.yaml>]... [--no-defenses]`                       | Run a scenario headless and write results to `experiments/results/`                               |
+| `pnpm eval [--seeds 30] [--only baseline,detectors,heldout,ablation,swarm] [--jobs N]`       | Monte Carlo evaluation; writes CSVs to `docs/results/`                                            |
+| `pnpm train:detector`                                                                        | Retrain the learned GNSS detector on clean simulated flights and rewrite its weights file         |
+| `pnpm train:detector --scenarios fire,highway --out docs/results/models/heldout-clinic.json` | Train, scale and calibrate on two scenarios only, for the held-out test                           |
+| `pnpm trace:trust [--drift 0.25]`                                                            | Log every GNSS trust episode on slow-drift runs to `docs/results/raw/trust-*.csv`                 |
+| `python3 scripts/check_claims.py`                                                            | Recompute every number in `docs/results/claims.csv` and fail if one is off                        |
+| `pnpm ai:attack-eval [--repeats 5]`                                                          | Test the AI advisor on spoofed telemetry and prompt injection (needs `EDR_AI_*` settings)         |
+| `pnpm sitl run <scenario.yaml> [--drone ER-02] [--out DIR]`                                  | Fly the mission with one drone on a running PX4 SITL vehicle and record it                        |
+| `pnpm sitl replay <scenario.yaml> <sitl-run.json>`                                           | Re-run a recorded SITL run without PX4                                                            |
 
 Headless examples:
 
@@ -112,7 +150,7 @@ Things to know:
 - Vercel preview deployments get their own URLs; they can only reach the gateway if those origins are added to `EDR_ALLOWED_ORIGINS`.
 - One gateway runs one shared mission: everyone with the code sees and controls the same run.
 - On Render's free plan the service sleeps when idle, so the first visit after a pause can take up to a minute, and a running mission is lost. The free plan has no persistent disk, so stored incidents reset on each restart or deploy; for lasting history attach a disk on a paid plan and point `EDR_DB_PATH` at it.
-- Validated only as a local rehearsal (UI built with `VITE_GATEWAY_URL` and served from another origin, gateway started with the `render.yaml` start command on `0.0.0.0` with an access code; see [docs/VALIDATION.md](docs/VALIDATION.md)). It has not yet been deployed to Vercel or Render.
+- Validated only as a local rehearsal (UI built with `VITE_GATEWAY_URL` and served from another origin, gateway started with the `render.yaml` start command on `0.0.0.0` with an access code; see [docs/VALIDATION.md](docs/VALIDATION.md)). The recorded demo is deployed on Vercel at https://verity-secure.vercel.app/; the gateway has not been deployed to Render, so the hosted Live mode is untested.
 
 ## How it works
 
@@ -175,20 +213,20 @@ All routes are under `/api`. Everything except the first four needs `Authorizati
 
 ## Repository layout
 
-| Path                | What lives there                                                                         |
-| ------------------- | ---------------------------------------------------------------------------------------- |
-| `apps/web`          | Command-centre UI and 3D digital twin                                                    |
-| `apps/gateway`      | API server: sessions, command signing, AI advisor, WebSocket events, SQLite storage      |
-| `packages/core`     | Deterministic mission core: state machine, detectors, trust, policy, commands, audit log |
-| `packages/protocol` | Shared message types and schemas, plus a signed-command test vector                      |
-| `sim/scenarios`     | Scenarios: solar-farm inverter fire, highway collision, clinic medical drop              |
-| `sim/attacks`       | Attacks: GNSS jump, GNSS drift, command replay, command tamper, telemetry forgery        |
-| `apps/px4-bridge`   | MAVLink link to PX4 SITL, SITL flight adapter, run recording and replay                  |
-| `sim/px4-sitl/runs` | Recorded PX4 SITL runs (replayed by the tests)                                           |
-| `sim/ros2_ws`       | ROS 2 Humble workspace with the `edr_ros2` gateway bridge package                        |
-| `experiments`       | Headless run output (`results/` is git-ignored)                                          |
-| `docs`              | Architecture, threat model, validation, decision records                                 |
-| `scripts`           | `check-web-bundle.mjs` (key-material check for the UI build)                             |
+| Path                | What lives there                                                                          |
+| ------------------- | ----------------------------------------------------------------------------------------- |
+| `apps/web`          | Command-centre UI and 3D digital twin                                                     |
+| `apps/gateway`      | API server: sessions, command signing, AI advisor, WebSocket events, SQLite storage       |
+| `packages/core`     | Deterministic mission core: state machine, detectors, trust, policy, commands, audit log  |
+| `packages/protocol` | Shared message types and schemas, plus a signed-command test vector                       |
+| `sim/scenarios`     | Scenarios: solar-farm inverter fire, highway collision, clinic medical drop               |
+| `sim/attacks`       | Attacks: GNSS jump, GNSS drift, command replay, command tamper, telemetry forgery         |
+| `apps/px4-bridge`   | MAVLink link to PX4 SITL, SITL flight adapter, run recording and replay                   |
+| `sim/px4-sitl/runs` | Recorded PX4 SITL runs (replayed by the tests)                                            |
+| `sim/ros2_ws`       | ROS 2 Humble workspace with the `edr_ros2` gateway bridge package                         |
+| `experiments`       | Headless run output (`results/` is git-ignored)                                           |
+| `docs`              | Architecture, threat model, validation, decision records                                  |
+| `scripts`           | `check-web-bundle.mjs` (key-material check for the UI build), `plot_results.py` (figures) |
 
 ## PX4 SITL and ROS 2
 
@@ -238,6 +276,6 @@ The node signs in as the viewer, so it can watch but never command. Run its test
 - Signing keys are derived from the scenario seed so runs are reproducible. Real deployments need keys generated and stored on each device.
 - Dev accounts have no passwords of their own; the gateway refuses to listen beyond localhost unless `EDR_ACCESS_CODE` (or `EDR_ALLOW_REMOTE=1`) is set. The access code is one shared secret, not per-user accounts.
 - Peer ranging and direction finding are simulated as the true range, azimuth and elevation plus Gaussian noise (0.5 m and 0.5° by default). There is no radio model (multipath, dropouts, jamming), and `quorumK` or more colluding drones can still quarantine an honest one.
-- In the stock fire scenario the backup drone's tank is too low to dispatch, so a peer quarantine of the responder aborts the mission rather than reassigning it.
+- In the stock fire scenario the backup drone ER-03's tank is too low to dispatch, so a peer quarantine of the responder skips ER-03 and hands the task to the ER-05 reserve.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) and [docs/VALIDATION.md](docs/VALIDATION.md).

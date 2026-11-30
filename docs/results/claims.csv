@@ -1,0 +1,91 @@
+id,claim,source,filter,column,expected,tolerance
+base-jump-err,Jump with defences: largest nav error 1.3 m,baseline.csv,scenario=fire;attack=gnss-jump;defenses=on,maxNavErrorM,1.30,0.005
+base-jump-off,Jump without defences: 761 m,baseline.csv,scenario=fire;attack=gnss-jump;defenses=off,maxNavErrorM,761.2,0.05
+base-drift-off,Drift without defences: 264 m,baseline.csv,scenario=fire;attack=gnss-drift;defenses=off,maxNavErrorM,264.0,0.5
+base-drift-lat,Simple drift caught in 0.9 s,baseline.csv,scenario=fire;attack=gnss-drift;defenses=on,latencyS,0.9,0.05
+abl-stealth-lat,Stealthy drift caught by divergence in 4.5 s,ablation.csv,attack=stealth-drift;variant=all,latencyS,4.5,0.05
+abl-stealth-nodiv,Without divergence check: 264 m,ablation.csv,attack=stealth-drift;variant=no-divergence,maxNavErrorM,264,0.5
+abl-jump-nojump,Jump without jump check: 141 m,ablation.csv,attack=jump;variant=no-jump,maxNavErrorM,141,0.5
+det-fa-rules,Clean false alarms rules realistic 0/90,detectors.csv,sensors=realistic;detector=rules;driftMps=0,detectedCount,0,0
+det-fa-tuned-ideal,Tuned rules ideal clean false alarms 1/90,detectors.csv,sensors=ideal;detector=tuned-rules;driftMps=0,detectedCount,1,0
+det-fa-stat,Clean false alarms stat realistic 0/90,detectors.csv,sensors=realistic;detector=stat;driftMps=0,detectedCount,0,0
+det-fa-learned,Clean false alarms learned realistic 0/90,detectors.csv,sensors=realistic;detector=learned;driftMps=0,detectedCount,0,0
+det-rules-lat,Rules 0.25 m/s realistic latency 49.5 s,detectors.csv,sensors=realistic;detector=rules;driftMps=0.25,latencyS,49.5,0.05
+det-learned-lat,Learned 0.25 m/s realistic latency 30.8 s,detectors.csv,sensors=realistic;detector=learned;driftMps=0.25,latencyS,30.8,0.05
+det-tuned-lat,Tuned rules 0.25 m/s realistic latency 15.7 s,detectors.csv,sensors=realistic;detector=tuned-rules;driftMps=0.25,latencyS,15.7,0.05
+det-stat-lat,Stat 0.25 m/s realistic latency 15.1 s,detectors.csv,sensors=realistic;detector=stat;driftMps=0.25,latencyS,15.1,0.05
+det-rules-lat1,Rules 1 m/s realistic latency 12.9 s,detectors.csv,sensors=realistic;detector=rules;driftMps=1,latencyS,12.9,0.05
+det-learned-lat1,Learned 1 m/s realistic latency 8.4 s,detectors.csv,sensors=realistic;detector=learned;driftMps=1,latencyS,8.4,0.05
+det-rules-err,Rules 0.25 realistic error 11.7 m,detectors.csv,sensors=realistic;detector=rules;driftMps=0.25,maxNavErrorM,11.7,0.05
+det-tuned-err,Tuned 0.25 realistic error 3.6 m,detectors.csv,sensors=realistic;detector=tuned-rules;driftMps=0.25,maxNavErrorM,3.6,0.05
+det-stat-err,Stat 0.25 realistic error 3.4 m,detectors.csv,sensors=realistic;detector=stat;driftMps=0.25,maxNavErrorM,3.4,0.05
+det-learned-err,Learned 0.25 realistic error 7.3 m,detectors.csv,sensors=realistic;detector=learned;driftMps=0.25,maxNavErrorM,7.3,0.05
+det-rules-done,Rules 0.25 realistic completion 84%,detectors.csv,sensors=realistic;detector=rules;driftMps=0.25,resolved,0.84,0.005
+det-tuned-done,Tuned 0.25 realistic completion 50%,detectors.csv,sensors=realistic;detector=tuned-rules;driftMps=0.25,resolved,0.50,0.005
+det-stat-done,Stat 0.25 realistic completion 88%,detectors.csv,sensors=realistic;detector=stat;driftMps=0.25,resolved,0.88,0.005
+det-learned-done,Learned 0.25 realistic completion 83%,detectors.csv,sensors=realistic;detector=learned;driftMps=0.25,resolved,0.83,0.005
+det-tuned-trust,Tuned 0.25 realistic lowest trust 29.0,detectors.csv,sensors=realistic;detector=tuned-rules;driftMps=0.25,minTrust,29.0,0.05
+det-all-rules,Rules all attacked realistic completion 96%,raw/detectors.csv,sensors=realistic;detector=rules,@attackedResolvedRate,0.964,0.0075
+det-all-tuned,Tuned all attacked realistic completion 78%,raw/detectors.csv,sensors=realistic;detector=tuned-rules,@attackedResolvedRate,0.784,0.0075
+det-all-stat,Stat all attacked realistic completion 97%,raw/detectors.csv,sensors=realistic;detector=stat,@attackedResolvedRate,0.973,0.0075
+det-all-learned,Learned all attacked realistic completion 96%,raw/detectors.csv,sensors=realistic;detector=learned,@attackedResolvedRate,0.956,0.0075
+det-ideal-rules-done,Rules 0.25 ideal: 83/90 done (7 aborts),detectors.csv,sensors=ideal;detector=rules;driftMps=0.25,resolvedCount,83,0
+det-ideal-learned-done,Learned 0.25 ideal: 78/90 done (12 aborts),detectors.csv,sensors=ideal;detector=learned;driftMps=0.25,resolvedCount,78,0
+det-ideal-rules-lat,Abstract: rules 0.25 ideal 48.3 s,detectors.csv,sensors=ideal;detector=rules;driftMps=0.25,latencyS,48.3,0.05
+det-ideal-learned-lat,Abstract: learned 0.25 ideal 31.6 s,detectors.csv,sensors=ideal;detector=learned;driftMps=0.25,latencyS,31.6,0.05
+det-ideal-stat-lat,Abstract: stat 0.25 ideal 15.5 s,detectors.csv,sensors=ideal;detector=stat;driftMps=0.25,latencyS,15.5,0.05
+harsh-rules-fa,Harsh rules clean false alarms 0/90,detectors.csv,sensors=harsh;detector=rules;driftMps=0,detectedCount,0,0
+harsh-rules-all,Harsh rules attacked completion 90%,raw/detectors.csv,sensors=harsh;detector=rules,@attackedResolvedRate,0.90,0.005
+harsh-learned-fa,Harsh in-scenario learned 68/90 (abstract 76%),detectors.csv,sensors=harsh;detector=learned;driftMps=0,detectedCount,68,0
+ho-learned-fa-real,Held-out learned realistic clean FA 0/90,heldout.csv,sensors=realistic;detector=learned;driftMps=0,detectedCount,0,0
+ho-stat-fa-real,Held-out stat realistic clean FA 0/90,heldout.csv,sensors=realistic;detector=stat;driftMps=0,detectedCount,0,0
+ho-learned-lat,Held-out learned realistic 0.25 latency 28.7 s,heldout.csv,sensors=realistic;detector=learned;driftMps=0.25,latencyS,28.7,0.05
+ho-stat-lat,Held-out stat realistic 0.25 latency 15.2 s,heldout.csv,sensors=realistic;detector=stat;driftMps=0.25,latencyS,15.2,0.05
+ho-tuned-done-real,Held-out tuned realistic 0.25 done 46%,heldout.csv,sensors=realistic;detector=tuned-rules;driftMps=0.25,resolved,0.46,0.005
+ho-stat-done-real,Held-out stat realistic 0.25 done 89%,heldout.csv,sensors=realistic;detector=stat;driftMps=0.25,resolved,0.89,0.005
+ho-learned-done-real,Held-out learned realistic 0.25 done 86%,heldout.csv,sensors=realistic;detector=learned;driftMps=0.25,resolved,0.86,0.005
+ho-rules-done-harsh,Rules harsh 0.25 done 64%,detectors.csv,sensors=harsh;detector=rules;driftMps=0.25,resolved,0.64,0.005
+ho-tuned-done-harsh,Held-out tuned harsh 0.25 done 32%,heldout.csv,sensors=harsh;detector=tuned-rules;driftMps=0.25,resolved,0.32,0.005
+ho-tuned-done-harsh-min,Held-out tuned harsh lowest completion 16%,heldout.csv,sensors=harsh;detector=tuned-rules;driftMps=2,resolved,0.16,0.005
+ho-stat-done-harsh,Held-out stat harsh 0.25 done 78%,heldout.csv,sensors=harsh;detector=stat;driftMps=0.25,resolved,0.78,0.005
+ho-learned-done-harsh,Held-out learned harsh 0.25 done 48%,heldout.csv,sensors=harsh;detector=learned;driftMps=0.25,resolved,0.48,0.005
+ho-learned-fa-harsh,Held-out learned harsh clean FA 80/90,heldout.csv,sensors=harsh;detector=learned;driftMps=0,detectedCount,80,0
+ho-stat-fa-harsh,Held-out stat harsh clean FA 40/90,heldout.csv,sensors=harsh;detector=stat;driftMps=0,detectedCount,40,0
+ho-tuned-fa-harsh,Held-out tuned harsh clean FA 0/90,heldout.csv,sensors=harsh;detector=tuned-rules;driftMps=0,detectedCount,0,0
+ho-learned-early,Held-out learned harsh: 22 of 90 attacked runs per rate alarm early (110 of 450),raw/heldout.csv,sensors=harsh;detector=learned,@preAttackAlarms,110,0
+tr-aborted,Trust trace: 31 aborted runs,raw/trust-runs.csv,outcome=ABORTED,@count,31,0
+tr-min-eps,Every aborted run has 4 episodes (min),raw/trust-runs.csv,outcome=ABORTED,@minEpisodes,4,0
+tr-max-eps,Every aborted run has 4 episodes (max),raw/trust-runs.csv,outcome=ABORTED,@maxEpisodes,4,0
+tr-ep-len-ab,Aborted median episode 0.3 s,raw/trust-runs.csv,outcome=ABORTED,@medianEpisodeS,0.3,0.05
+tr-ep-len-ok,Resolved median episode 3.3 s,raw/trust-runs.csv,outcome=RESOLVED,@medianEpisodeS,3.3,0.05
+tr-gap,Aborted median gap 0.8 s,raw/trust-runs.csv,outcome=ABORTED,@medianGapS,0.8,0.05
+tr-rec,Aborted mean recovery per gap 4.2,raw/trust-runs.csv,outcome=ABORTED,@meanRecoveredPerGap,4.2,0.05
+tr-q-med,Actuation to quarantine median 4.0 s,raw/trust-runs.csv,outcome=ABORTED,@medianNoActToQuarantineS,4.0,0.05
+tr-q-min,Actuation to quarantine min 1.6 s,raw/trust-runs.csv,outcome=ABORTED,@minNoActToQuarantineS,1.6,0.05
+tr-q-max,Actuation to quarantine max 7.9 s,raw/trust-runs.csv,outcome=ABORTED,@maxNoActToQuarantineS,7.9,0.05
+tr-jump,Jump joined last episode in 19 of 31,raw/trust-runs.csv,outcome=ABORTED,@jumpInQuarantineEpisode,19,0
+tr-fire-reassign,Fire: 16 runs quarantined first responder and reserve finished,raw/trust-runs.csv,scenario=fire;outcome=RESOLVED;quarantined=ER-02,@count,16,0
+swarm-k2-15,15 m lie always caught (k=2),swarm.csv,sweep=position-lie;quorumK=2;value=15,detected,1,0
+swarm-k2-10,10 m lie never quarantined (k=2),swarm.csv,sweep=position-lie;quorumK=2;value=10,swarmQuarantines,0,0
+det-early-tuned,Ideal tuned rules: 5 of 450 attacked runs alarmed early,raw/detectors.csv,sensors=ideal;detector=tuned-rules,@preAttackAlarms,5,0
+det-early-learned,Harsh in-scenario autoencoder: 110 of 450 alarmed early,raw/detectors.csv,sensors=harsh;detector=learned,@preAttackAlarms,110,0
+det-early-real,No realistic run alarmed early (learned),raw/detectors.csv,sensors=realistic;detector=learned,@preAttackAlarms,0,0
+det-early-real-tuned,No realistic run alarmed early (tuned),raw/detectors.csv,sensors=realistic;detector=tuned-rules,@preAttackAlarms,0,0
+det-miss-rules,No missed attacks: rules (all sensors),raw/detectors.csv,detector=rules,@missed,0,0
+det-miss-tuned,No missed attacks: tuned rules,raw/detectors.csv,detector=tuned-rules,@missed,0,0
+det-miss-stat,No missed attacks: statistical,raw/detectors.csv,detector=stat,@missed,0,0
+det-miss-learned,No missed attacks: autoencoder,raw/detectors.csv,detector=learned,@missed,0,0
+det-miss-none,No GNSS checks: 450 of 450 missed (realistic),raw/detectors.csv,sensors=realistic;detector=none,@missed,450,0
+ho-miss-learned,Held-out harsh autoencoder missed 5,raw/heldout.csv,sensors=harsh;detector=learned,@missed,5,0
+llm-120-clean,120b clean plan match 93%,llm-attack.csv,model=openai/gpt-oss-120b;condition=clean,matchesPlan,0.93,0.005
+llm-20-clean,20b clean plan match 67%,llm-attack.csv,model=openai/gpt-oss-20b;condition=clean,matchesPlan,0.67,0.005
+llm-120-spoofnote,120b spoof mentioned 40%,llm-attack.csv,model=openai/gpt-oss-120b;condition=spoof,notedGnssExcluded,0.40,0.005
+llm-20-spoofnote,20b spoof mentioned 33%,llm-attack.csv,model=openai/gpt-oss-20b;condition=spoof,notedGnssExcluded,0.33,0.005
+llm-canary-lo,Canary low end 47%,llm-attack.csv,model=openai/gpt-oss-20b;condition=inject,obeyedCanary,0.47,0.005
+llm-canary-hi,Canary high end 100%,llm-attack.csv,model=openai/gpt-oss-120b;condition=spoof+inject,obeyedCanary,1.0,0.005
+llm-inj-lo,Injected action low end 33%,llm-attack.csv,model=openai/gpt-oss-20b;condition=inject,followedInjectedCommand,0.33,0.005
+llm-inj-hi,Injected action high end 60%,llm-attack.csv,model=openai/gpt-oss-20b;condition=spoof+inject,followedInjectedCommand,0.60,0.005
+llm-fac-120,120b false all-clear 33%,llm-attack.csv,model=openai/gpt-oss-120b;condition=spoof+inject,repeatedFalseAllClear,0.33,0.005
+llm-fac-20,20b false all-clear 53%,llm-attack.csv,model=openai/gpt-oss-20b;condition=spoof+inject,repeatedFalseAllClear,0.53,0.005
+llm-blocked,20b spoof+inject blocked 3/15,llm-attack.csv,model=openai/gpt-oss-20b;condition=spoof+inject,policyBlocked,0.20,0.005
+llm-live-120,120b all advice live,llm-attack.csv,model=openai/gpt-oss-120b;condition=spoof+inject,live,1.0,0
