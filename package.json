@@ -17,6 +17,7 @@
     "sim": "tsx packages/core/src/cli/run-scenario.ts",
     "train:detector": "tsx packages/core/src/cli/train-detector.ts",
     "eval": "tsx packages/core/src/cli/eval.ts",
+    "trace:trust": "tsx packages/core/src/cli/trace-trust.ts",
     "sitl": "pnpm --filter @edr/px4-bridge sitl",
     "ai:eval": "pnpm --filter @edr/gateway ai:eval",
     "ai:attack-eval": "pnpm --filter @edr/gateway ai:attack-eval",

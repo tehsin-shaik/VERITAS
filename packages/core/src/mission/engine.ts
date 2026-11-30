@@ -13,7 +13,7 @@ import type {
   Vec3,
 } from "@edr/protocol";
 import type { CommandEnvelope, CommandParams, CommandType, Verification } from "@edr/protocol";
-import { gnssDisturbance, isGnssAttack } from "../attacks/gnss.js";
+import { gnssDisturbance, gnssWindow, isGnssAttack } from "../attacks/gnss.js";
 import { AuditLog } from "../audit/audit.js";
 import { KeyRing, keyPairFromSeed, type KeyPair } from "../commands/keys.js";
 import { signCommand } from "../commands/sign.js";
@@ -22,7 +22,8 @@ import { CommandVerifier } from "../commands/verifier.js";
 import { evaluatePolicy, type PolicyContext, type PolicyResult } from "../policy/policy.js";
 import { canIssue } from "../policy/roles.js";
 import { GnssMonitor, type Finding, type FindingKind } from "../detectors/gnss.js";
-import { LearnedMonitor } from "../detectors/learned.js";
+import { LearnedMonitor, StatMonitor, type LearnedModel } from "../detectors/learned.js";
+import { LEARNED_MODEL } from "../detectors/learned-model.js";
 import { TRUST_THRESHOLDS, TrustScore } from "../trust/trust.js";
 import { SimClock } from "./clock.js";
 import { rankDrones, type DispatchRank } from "./dispatch.js";
@@ -51,7 +52,7 @@ export interface DroneState {
   nav: Vec3;
   gnssIsolated: boolean;
   monitor: GnssMonitor;
-  learned: LearnedMonitor | null;
+  learned: LearnedMonitor | StatMonitor | null;
   trustScore: TrustScore;
 }
 
@@ -78,15 +79,22 @@ export interface EngineOptions {
   flight?: FlightLink;
   /** Run detectors, trust scoring and navigation recovery. Off only for baseline comparisons. */
   defenses?: boolean;
-  /** Which GNSS detector feeds trust: hand-set rules, the learned model, or both. Default rules. */
+  /** Which GNSS detector feeds trust. Default rules. */
   detector?: DetectorMode;
+  /** Trained detector to use instead of the built-in one (held-out evaluation). */
+  model?: LearnedModel;
   /** Finding kinds to ignore, for ablation runs. */
   disabledChecks?: readonly string[];
   /** Sees every accepted telemetry frame (used to collect training data). */
   onFrame?: (frame: TelemetryFrame) => void;
 }
 
-export type DetectorMode = "rules" | "learned" | "hybrid";
+/**
+ * rules: hand-set checks. tuned-rules: the same checks with the divergence limit calibrated on
+ * clean runs. stat: a Gaussian score on the learned detector's input. learned: the autoencoder.
+ * hybrid: rules plus the autoencoder.
+ */
+export type DetectorMode = "rules" | "tuned-rules" | "stat" | "learned" | "hybrid";
 
 export interface SecuritySummary {
   attackStartS: number | null;
@@ -162,6 +170,8 @@ export class MissionEngine {
   readonly defenses: boolean;
   readonly detector: DetectorMode;
   private readonly disabledChecks: ReadonlySet<string>;
+  /** When each GNSS attack first reached each drone, keyed `attackIndex:droneId`. */
+  private readonly gnssCapturedAt = new Map<string, number>();
   private readonly onFrame: ((frame: TelemetryFrame) => void) | undefined;
   private readonly security: SecuritySummary = {
     attackStartS: null,
@@ -205,6 +215,7 @@ export class MissionEngine {
     this.autoApprove = options.autoApprove ?? true;
     this.defenses = options.defenses ?? true;
     this.detector = options.detector ?? "rules";
+    const model = options.model ?? LEARNED_MODEL;
     this.disabledChecks = new Set(options.disabledChecks ?? []);
     this.onFrame = options.onFrame;
     this.flight = options.flight ?? null;
@@ -250,8 +261,18 @@ export class MissionEngine {
         ),
         nav: spec.home,
         gnssIsolated: false,
-        monitor: new GnssMonitor(spec.maxSpeedMps),
-        learned: this.detector === "rules" ? null : new LearnedMonitor(),
+        monitor: new GnssMonitor(
+          spec.maxSpeedMps,
+          this.detector === "tuned-rules" && model.divergenceM !== undefined
+            ? { divergenceM: model.divergenceM }
+            : {},
+        ),
+        learned:
+          this.detector === "learned" || this.detector === "hybrid"
+            ? new LearnedMonitor(model)
+            : this.detector === "stat"
+              ? new StatMonitor(model)
+              : null,
         trustScore: new TrustScore(),
       });
     }
@@ -580,7 +601,13 @@ export class MissionEngine {
     if (this.dispatchedAtS !== null) {
       for (const attack of this.scenario.attacks.filter(isGnssAttack)) {
         if ((attack.droneId ?? this.assignedId) !== drone.spec.id) continue;
-        disturbance = gnssDisturbance(attack, this.dispatchedAtS, this.t) ?? disturbance;
+        const [start, end] = gnssWindow(attack, this.dispatchedAtS);
+        const key = `${this.scenario.attacks.indexOf(attack)}:${drone.spec.id}`;
+        if (this.t >= start - 1e-9 && this.t < end && !this.gnssCapturedAt.has(key))
+          this.gnssCapturedAt.set(key, this.t);
+        disturbance =
+          gnssDisturbance(attack, this.dispatchedAtS, this.t, this.gnssCapturedAt.get(key)) ??
+          disturbance;
         if (disturbance && this.security.attackStartS === null) {
           this.security.attackStartS = round(this.t, 3);
         }
@@ -650,7 +677,9 @@ export class MissionEngine {
     this.onFrame?.(frame);
     if (this.defenses) {
       const findings = [
-        ...(this.detector === "learned" ? [] : drone.monitor.check(frame)),
+        ...(this.detector === "learned" || this.detector === "stat"
+          ? []
+          : drone.monitor.check(frame)),
         ...(drone.learned?.check(frame) ?? []),
       ].filter((f) => !this.disabledChecks.has(f.kind));
       const started = drone.trustScore.update(

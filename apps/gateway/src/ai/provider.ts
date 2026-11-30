@@ -24,8 +24,18 @@ const REASONING_EFFORTS = ["low", "medium", "high"] as const;
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
 const ChatCompletion = z.object({
+  id: z.string().nullish(),
+  model: z.string().nullish(),
+  system_fingerprint: z.string().nullish(),
   choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
 });
+
+/** Identifiers the provider returned with the last completion, for experiment records. */
+export interface CompletionInfo {
+  id: string | null;
+  model: string | null;
+  systemFingerprint: string | null;
+}
 
 export interface OpenAiCompatibleConfig {
   /** e.g. https://api.openai.com/v1 or http://127.0.0.1:11434/v1 for a local server. */
@@ -38,6 +48,8 @@ export interface OpenAiCompatibleConfig {
 
 /** Chat-completions client for any OpenAI-compatible endpoint (hosted or local). */
 export class OpenAiCompatibleProvider implements AiProvider {
+  lastCompletion: CompletionInfo | null = null;
+
   readonly model: string;
   readonly endpoint: string;
   readonly keyConfigured: boolean;
@@ -92,6 +104,11 @@ export class OpenAiCompatibleProvider implements AiProvider {
     if (!res.ok) throw new ProviderError(`provider returned HTTP ${res.status}`);
     const body = ChatCompletion.safeParse(await res.json().catch(() => null));
     if (!body.success) throw new ProviderError("provider response is not a chat completion");
+    this.lastCompletion = {
+      id: body.data.id ?? null,
+      model: body.data.model ?? null,
+      systemFingerprint: body.data.system_fingerprint ?? null,
+    };
     return body.data.choices[0]!.message.content;
   }
 }

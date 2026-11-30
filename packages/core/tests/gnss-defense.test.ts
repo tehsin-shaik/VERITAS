@@ -164,6 +164,35 @@ describe("GNSS spoofing in a mission", () => {
     expect(engine.run().outcome).toBe("RESOLVED");
   });
 
+  it("restarts a drift from zero when the spoofer moves on to a replacement responder", () => {
+    const drift = {
+      kind: "GNSS_DRIFT" as const,
+      afterDispatchS: 5,
+      rateMps: 2,
+      direction: vec(0, 1, 0),
+      durationS: 60,
+      stealth: true,
+    };
+    const engine = new MissionEngine(attacked("solar-farm-inverter-fire", [drift]));
+    while (engine.state !== "DISPATCHED") engine.step();
+    const first = engine.assigned!.spec.id;
+    const startT = engine.t + 5;
+    while (engine.t < startT + 20) engine.step();
+    engine.quarantineDrone(first, { id: "op", role: "COMMANDER" } as never);
+    while (!engine.assigned || engine.assigned.spec.id === first) engine.step();
+    engine.step();
+    const next = engine.assigned!;
+    const gap = Math.hypot(
+      next.lastFrame!.gnss.y - next.body.pos.y,
+      next.lastFrame!.gnss.x - next.body.pos.x,
+    );
+    expect(gap).toBeLessThan(5);
+    while (engine.t < startT + 60 + 1 && !engine.machine.terminal) engine.step();
+    const after = engine.assigned;
+    if (after?.lastFrame)
+      expect(Math.abs(after.lastFrame.gnss.y - after.body.pos.y)).toBeLessThan(5);
+  });
+
   it("is reproducible under attack", () => {
     const s = attacked("highway-collision", "gnss-drift");
     expect(new MissionEngine(s).run().events).toEqual(new MissionEngine(s).run().events);

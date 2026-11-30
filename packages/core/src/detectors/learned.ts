@@ -16,6 +16,10 @@ export interface LearnedModel {
   threshold: number;
   /** Consecutive windows above threshold before a finding is raised. */
   persistFrames: number;
+  /** Alarm level for the statistical baseline (mean squared z-score of the same window). */
+  statThreshold?: number;
+  /** Divergence limit for the tuned rules, calibrated on the same clean runs (m). */
+  divergenceM?: number;
   /** How the model was made, for the record. */
   meta: Record<string, string | number>;
 }
@@ -58,6 +62,39 @@ export class WindowBuilder {
 
 export function scaleInput(model: Pick<LearnedModel, "mean" | "std">, x: number[]): number[] {
   return x.map((v, i) => (v - model.mean[i]!) / model.std[i]!);
+}
+
+/** Statistical baseline score: mean squared z-score of the window under the training scaling. */
+export function statScore(model: Pick<LearnedModel, "mean" | "std">, x: number[]): number {
+  const z = scaleInput(model, x);
+  return z.reduce((s, v) => s + v * v, 0) / z.length;
+}
+
+/**
+ * Baseline for the learned detector: the same window, scaling, persistence and calibration
+ * rule, but a fixed Gaussian score instead of a trained network.
+ */
+export class StatMonitor {
+  private readonly windows = new WindowBuilder();
+  private over = 0;
+
+  constructor(private readonly model: LearnedModel = LEARNED_MODEL) {}
+
+  check(frame: TelemetryFrame): Finding[] {
+    const x = this.windows.push(frame);
+    const limit = this.model.statThreshold;
+    if (!x || limit === undefined) return [];
+    const s = statScore(this.model, x);
+    this.over = s > limit ? this.over + 1 : 0;
+    if (this.over < this.model.persistFrames) return [];
+    return [
+      {
+        kind: "GNSS_STAT_ANOMALY",
+        detail: `telemetry far from clean-flight statistics (score ${s.toFixed(2)}, limit ${limit.toFixed(2)})`,
+        evidence: { score: Math.round(s * 100) / 100, threshold: limit },
+      },
+    ];
+  }
 }
 
 /**

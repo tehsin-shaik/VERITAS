@@ -8,3 +8,5 @@ sim/ros2_ws/build
 sim/ros2_ws/install
 sim/ros2_ws/log
 packages/core/src/detectors/learned-model.ts
+docs/results/models/*.json
+docs/results/raw/llm/*.json

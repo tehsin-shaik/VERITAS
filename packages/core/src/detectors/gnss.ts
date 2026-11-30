@@ -2,7 +2,11 @@ import type { TelemetryFrame } from "@edr/protocol";
 import { horizontalDist, len, sub } from "../mission/vec.js";
 
 export type FindingKind =
-  "GNSS_POSITION_JUMP" | "GNSS_SENSOR_DIVERGENCE" | "GNSS_SIGNAL_ANOMALY" | "GNSS_LEARNED_ANOMALY";
+  | "GNSS_POSITION_JUMP"
+  | "GNSS_SENSOR_DIVERGENCE"
+  | "GNSS_SIGNAL_ANOMALY"
+  | "GNSS_LEARNED_ANOMALY"
+  | "GNSS_STAT_ANOMALY";
 
 export interface Finding {
   kind: FindingKind;
@@ -38,10 +42,18 @@ export class GnssMonitor {
   private divergentFrames = 0;
   private uniformFrames = 0;
 
-  constructor(private readonly maxSpeedMps: number) {}
+  private readonly th: typeof GNSS_THRESHOLDS;
+
+  /** `overrides` replaces hand-set thresholds, e.g. a divergence limit calibrated on clean runs. */
+  constructor(
+    private readonly maxSpeedMps: number,
+    overrides: Partial<Record<keyof typeof GNSS_THRESHOLDS, number>> = {},
+  ) {
+    this.th = { ...GNSS_THRESHOLDS, ...overrides } as typeof GNSS_THRESHOLDS;
+  }
 
   check(frame: TelemetryFrame): Finding[] {
-    const th = GNSS_THRESHOLDS;
+    const th = this.th;
     const findings: Finding[] = [];
 
     if (this.prev && frame.t > this.prev.t) {

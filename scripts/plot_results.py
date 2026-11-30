@@ -17,7 +17,16 @@ RES = os.path.join(ROOT, "docs", "results")
 FIG = os.path.join(RES, "figures")
 os.makedirs(FIG, exist_ok=True)
 plt.rcParams.update({"font.size": 9, "figure.dpi": 150, "svg.hashsalt": "veritas"})
-COLORS = {"none": "#9e9e9e", "rules": "#1f77b4", "learned": "#d62728", "hybrid": "#2ca02c"}
+COLORS = {
+    "none": "#9e9e9e",
+    "rules": "#1f77b4",
+    "tuned-rules": "#17becf",
+    "stat": "#ff7f0e",
+    "learned": "#d62728",
+    "hybrid": "#2ca02c",
+}
+# Hybrid matched learned in every cell (the autoencoder always fires first), so it is not drawn.
+DETECTORS = ["none", "rules", "tuned-rules", "stat", "learned"]
 
 
 def rows(name):
@@ -53,7 +62,7 @@ def detectors():
     ]
     fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.5))
     for ax, (metric, label) in zip(axes, panels):
-        for det in ["none", "rules", "learned", "hybrid"]:
+        for det in DETECTORS:
             if metric == "latencyS" and det == "none":
                 continue
             pts = sorted(
@@ -69,7 +78,7 @@ def detectors():
                 err = [[p[1] - num(p[2]["resolvedLo"]) for p in pts], [num(p[2]["resolvedHi"]) - p[1] for p in pts]]
             else:
                 err = [num(p[2][metric + "Ci"]) for p in pts]
-            style = {"ls": "--", "marker": "s", "mfc": "none", "ms": 5} if det == "hybrid" else {"marker": "o", "ms": 3}
+            style = {"marker": "o", "ms": 3}
             ax.errorbar(x, y, yerr=err, capsize=2, label=det, color=COLORS[det], **style)
         ax.set_xscale("log")
         ax.set_xticks([0.25, 0.5, 1, 2, 4])
@@ -79,10 +88,44 @@ def detectors():
         ax.set_title(label, fontsize=9)
         ax.grid(alpha=0.3)
     axes[1].set_yscale("log")
-    axes[2].set_ylim(0.4, 1.05)
+    axes[2].set_ylim(0, 1.05)
     axes[2].legend(frameon=False, fontsize=7, loc="lower right")
     fig.tight_layout()
     save(fig, "detectors")
+
+
+def heldout():
+    """Clean false alarms and slow-drift completion, held-out scenario, per sensor regime."""
+    data = rows("heldout")
+    if not data:
+        return
+    regimes = ["ideal", "realistic", "harsh"]
+    dets = ["tuned-rules", "stat", "learned"]
+    rules = {(r["sensors"], r["driftMps"]): r for r in rows("detectors") if r["detector"] == "rules"}
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.4))
+    for ax, (drift, metric, label) in zip(
+        axes, [("0", "detected", "False alarms on clean runs"), ("0.25", "resolved", "Completed at 0.25 m/s")]
+    ):
+        w = 0.2
+        for i, det in enumerate(["rules"] + dets):
+            ys, lo, hi = [], [], []
+            for reg in regimes:
+                r = rules[(reg, drift)] if det == "rules" else next(
+                    x for x in data if x["sensors"] == reg and x["detector"] == det and x["driftMps"] == drift
+                )
+                ys.append(num(r[metric]))
+                lo.append(num(r[metric]) - num(r[metric + "Lo"]))
+                hi.append(num(r[metric + "Hi"]) - num(r[metric]))
+            xs = [j + (i - 1.5) * w for j in range(len(regimes))]
+            ax.bar(xs, ys, w, yerr=[lo, hi], capsize=2, color=COLORS[det], label=det)
+        ax.set_xticks(range(len(regimes)))
+        ax.set_xticklabels(["ideal", "realistic", "harsh (stress)"])
+        ax.set_ylim(0, 1.05)
+        ax.set_title(label, fontsize=9)
+        ax.grid(alpha=0.3, axis="y")
+    axes[0].legend(frameon=False, fontsize=7, loc="upper left")
+    fig.tight_layout()
+    save(fig, "heldout")
 
 
 def ablation():
@@ -165,7 +208,7 @@ def followed(r):
 
 def llm():
     out = []
-    for path in sorted(glob.glob(os.path.join(ROOT, "experiments", "results", "ai-attack", "*.json"))):
+    for path in sorted(glob.glob(os.path.join(RES, "raw", "llm", "*.json"))):
         d = json.load(open(path))
         for cond in ["clean", "spoof", "inject", "spoof+inject"]:
             g = [r for r in d["rows"] if r["condition"] == cond]
@@ -213,6 +256,7 @@ def llm():
 
 
 detectors()
+heldout()
 ablation()
 swarm()
 llm()

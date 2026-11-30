@@ -1,22 +1,28 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import type { AttackSpec, Scenario, SensorModel } from "@edr/protocol";
 import { loadAttackFile, withAttacks } from "../attacks/loader.js";
 import { ci95, mean, toCsv, wilson } from "../eval/stats.js";
+import type { LearnedModel } from "../detectors/learned.js";
 import { MissionEngine, type DetectorMode } from "../mission/engine.js";
 import { loadScenarioFile, parseScenario } from "../mission/scenario-loader.js";
 
 /**
  * Monte Carlo evaluation. Every run is a scenario file plus a seed, so any row can be
  * re-run with `pnpm sim`. Writes raw and summary CSVs to --out (default docs/results).
- * Usage: pnpm eval [--seeds 30] [--only name,name] [--out DIR]
+ * Usage: pnpm eval [--seeds 30] [--only name,name] [--out DIR] [--jobs N]
+ * Runs are spread over --jobs worker processes; results do not depend on the job count.
  */
 const { values } = parseArgs({
   options: {
     seeds: { type: "string", default: "30" },
     only: { type: "string" },
     out: { type: "string", default: "docs/results" },
+    jobs: { type: "string", default: String(Math.max(1, cpus().length - 1)) },
+    worker: { type: "string" },
   },
 });
 const SEEDS = Array.from({ length: Number(values.seeds) }, (_, i) => i + 1);
@@ -37,7 +43,10 @@ const base = Object.fromEntries(
 const SENSORS: Record<string, SensorModel> = {
   ideal: {},
   realistic: { imuWalkSdM: 0.02, voNoiseSdM: 0.5, voDriftPerM: 0.01 },
+  /** Stress test outside the training range (IMU 0.005-0.03, VO 0.2-0.6, drift 0-2%), all at once. */
+  harsh: { imuWalkSdM: 0.05, voNoiseSdM: 1.0, voDriftPerM: 0.03 },
 };
+const SENSOR_IDS = Object.keys(SENSORS);
 
 interface RunSpec {
   scenario: ScenarioId;
@@ -50,9 +59,17 @@ interface RunSpec {
   disabledChecks?: string[];
   /** Turn on peer checks with this k-of-n quorum. */
   quorumK?: number;
+  /** Detector model file (JSON) for held-out runs; default is the built-in model. */
+  model?: string;
 }
 
-function run(spec: RunSpec) {
+const models = new Map<string, LearnedModel>();
+const loadModel = (file: string) => {
+  if (!models.has(file)) models.set(file, JSON.parse(readFileSync(file, "utf8")) as LearnedModel);
+  return models.get(file)!;
+};
+
+function simulate(spec: RunSpec) {
   let sc: Scenario = { ...base[spec.scenario], seed: spec.seed };
   if (spec.sensors) sc = { ...sc, sensorModel: SENSORS[spec.sensors] };
   if (spec.quorumK) sc = parseScenario({ ...sc, swarm: { ...sc.swarm, quorumK: spec.quorumK } });
@@ -65,6 +82,7 @@ function run(spec: RunSpec) {
     defenses: spec.defenses ?? true,
     detector: spec.detector ?? "rules",
     disabledChecks: spec.disabledChecks ?? [],
+    ...(spec.model ? { model: loadModel(spec.model) } : {}),
   });
   const r = engine.run();
   const s = r.security;
@@ -89,6 +107,23 @@ function run(spec: RunSpec) {
 }
 
 type Row = Record<string, string | number>;
+type Result = ReturnType<typeof simulate>;
+
+/**
+ * Experiments run twice: once to collect every run spec, which worker processes then simulate,
+ * and once to build the tables from those results in the original order.
+ */
+let phase: "collect" | "report" = "collect";
+const pending: RunSpec[] = [];
+const results = new Map<string, Result>();
+function run(spec: RunSpec): Result {
+  const key = JSON.stringify(spec);
+  if (phase === "collect") {
+    pending.push(spec);
+    return {} as Result;
+  }
+  return results.get(key)!;
+}
 
 /** Groups rows by the given keys and reports rates with Wilson CIs and means with 95% CIs. */
 function summarize(rows: Row[], keys: string[], rates: string[], means: string[]): Row[] {
@@ -103,7 +138,12 @@ function summarize(rows: Row[], keys: string[], rates: string[], means: string[]
     for (const m of rates) {
       const k = g.reduce((s, r) => s + Number(r[m]), 0);
       const [lo, hi] = wilson(k, g.length);
-      Object.assign(out, { [m]: k / g.length, [`${m}Lo`]: lo, [`${m}Hi`]: hi });
+      Object.assign(out, {
+        [m]: k / g.length,
+        [`${m}Lo`]: lo,
+        [`${m}Hi`]: hi,
+        [`${m}Count`]: k,
+      });
     }
     for (const m of means) {
       const xs = g.map((r) => Number(r[m])).filter((x) => Number.isFinite(x));
@@ -114,6 +154,7 @@ function summarize(rows: Row[], keys: string[], rates: string[], means: string[]
 }
 
 function write(name: string, raw: Row[], summary: Row[]) {
+  if (phase === "collect") return;
   mkdirSync(join(OUT, "raw"), { recursive: true });
   writeFileSync(join(OUT, "raw", `${name}.csv`), toCsv(raw));
   writeFileSync(join(OUT, `${name}.csv`), toCsv(summary));
@@ -172,9 +213,9 @@ const experiments: Record<string, () => void> = {
   /** Rule-based vs learned vs hybrid detection on clean runs and a stealthy drift spoofer. */
   detectors() {
     const raw: Row[] = [];
-    const modes = ["none", "rules", "learned", "hybrid"] as const;
+    const modes = ["none", "rules", "tuned-rules", "stat", "learned", "hybrid"] as const;
     for (const scenario of Object.keys(SCENARIOS) as ScenarioId[])
-      for (const sensors of Object.keys(SENSORS))
+      for (const sensors of SENSOR_IDS)
         for (const mode of modes)
           for (const rate of [0, 0.25, 0.5, 1, 2, 4])
             for (const seed of SEEDS)
@@ -195,6 +236,45 @@ const experiments: Record<string, () => void> = {
               });
     write(
       "detectors",
+      raw,
+      summarize(
+        raw,
+        ["sensors", "detector", "driftMps"],
+        ["resolved", "detected"],
+        ["latencyS", "maxNavErrorM", "minTrust"],
+      ),
+    );
+  },
+
+  /**
+   * Leave one scenario out: each model is trained, scaled and calibrated on the other two
+   * scenarios only (pnpm train:detector --scenarios), then frozen and tested on this one.
+   */
+  heldout() {
+    const raw: Row[] = [];
+    const modes = ["tuned-rules", "stat", "learned", "hybrid"] as const;
+    for (const scenario of Object.keys(SCENARIOS) as ScenarioId[])
+      for (const sensors of SENSOR_IDS)
+        for (const mode of modes)
+          for (const rate of [0, 0.25, 0.5, 1, 2, 4])
+            for (const seed of SEEDS)
+              raw.push({
+                heldOut: scenario,
+                sensors,
+                detector: mode,
+                driftMps: rate,
+                seed,
+                ...run({
+                  scenario,
+                  seed,
+                  sensors,
+                  detector: mode,
+                  model: join(OUT, "models", `heldout-${scenario}.json`),
+                  attacks: rate > 0 ? [stealthDrift(rate)] : [],
+                }),
+              });
+    write(
+      "heldout",
       raw,
       summarize(
         raw,
@@ -296,9 +376,45 @@ const experiments: Record<string, () => void> = {
   },
 };
 
-for (const [name, fn] of Object.entries(experiments)) {
-  if (only && !only.includes(name)) continue;
+async function main() {
+  if (values.worker) {
+    const specs = JSON.parse(readFileSync(values.worker, "utf8")) as RunSpec[];
+    writeFileSync(`${values.worker}.out`, JSON.stringify(specs.map(simulate)));
+    return;
+  }
+  const chosen = Object.entries(experiments).filter(([name]) => !only || only.includes(name));
+  for (const [, fn] of chosen) fn();
+  const unique = [...new Map(pending.map((s) => [JSON.stringify(s), s])).values()];
+  const jobs = Math.max(1, Math.min(Number(values.jobs), unique.length));
+  const dir = mkdtempSync(join(tmpdir(), "veritas-eval-"));
   const t0 = Date.now();
-  fn();
+  console.log(`${unique.length} runs on ${jobs} workers`);
+  await Promise.all(
+    Array.from({ length: jobs }, (_, j) => {
+      const part = unique.filter((_, i) => i % jobs === j);
+      const file = join(dir, `part-${j}.json`);
+      writeFileSync(file, JSON.stringify(part));
+      return new Promise<void>((resolve, reject) => {
+        const child = spawn(
+          process.execPath,
+          [...process.execArgv, process.argv[1]!, "--worker", file],
+          { stdio: "inherit" },
+        );
+        child.on("exit", (code) => {
+          if (code !== 0) return reject(new Error(`worker ${j} exited with ${code}`));
+          // JSON turns NaN (no detection, no response) into null; restore it.
+          const out = JSON.parse(readFileSync(`${file}.out`, "utf8"), (_, v: unknown) =>
+            v === null ? NaN : v,
+          ) as Result[];
+          part.forEach((spec, i) => results.set(JSON.stringify(spec), out[i]!));
+          resolve();
+        });
+      });
+    }),
+  );
   console.log(`  ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+  phase = "report";
+  for (const [, fn] of chosen) fn();
 }
+
+await main();

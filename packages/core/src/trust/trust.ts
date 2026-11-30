@@ -12,6 +12,7 @@ export const TRUST_WEIGHTS: Record<string, number> = {
   GNSS_SENSOR_DIVERGENCE: 25,
   GNSS_SIGNAL_ANOMALY: 10,
   GNSS_LEARNED_ANOMALY: 25,
+  GNSS_STAT_ANOMALY: 25,
 };
 
 /** Points recovered per second for a penalty whose cause is gone or contained. */
